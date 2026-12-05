@@ -13,5 +13,6 @@ public record Position(
         boolean shared,
         boolean tips,
         boolean lowConfidence,
+        boolean linesMerged,
         PositionSource source,
         Instant createdAt) {}

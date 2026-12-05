@@ -14,6 +14,7 @@ import skinemsya.vse.ru.receipts.domain.exception.PositionNotFoundException;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionEntity;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionSelectionRepository;
+import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.SharedPositionTargetRepository;
 
 @Service
@@ -23,16 +24,19 @@ public class PositionServiceImpl implements PositionService {
     private final PositionRepository positionRepository;
     private final PositionSelectionRepository selectionRepository;
     private final SharedPositionTargetRepository sharedTargetRepository;
+    private final ReceiptRepository receiptRepository;
     private final EventAccessPort eventAccessPort;
 
     public PositionServiceImpl(
             PositionRepository positionRepository,
             PositionSelectionRepository selectionRepository,
             SharedPositionTargetRepository sharedTargetRepository,
+            ReceiptRepository receiptRepository,
             EventAccessPort eventAccessPort) {
         this.positionRepository = positionRepository;
         this.selectionRepository = selectionRepository;
         this.sharedTargetRepository = sharedTargetRepository;
+        this.receiptRepository = receiptRepository;
         this.eventAccessPort = eventAccessPort;
     }
 
@@ -62,6 +66,8 @@ public class PositionServiceImpl implements PositionService {
         entity.setName(name.trim());
         entity.setQuantity(quantity);
         entity.setTotalPriceKopecks(totalPriceKopecks);
+        entity.setLinesMerged(false);
+        dismissSumWarning(entity.getReceiptId());
         return toDomain(positionRepository.save(entity));
     }
 
@@ -72,6 +78,7 @@ public class PositionServiceImpl implements PositionService {
         eventAccessPort.requireParticipant(entity.getEventId(), userId);
         selectionRepository.deleteByPositionId(positionId);
         sharedTargetRepository.deleteByPositionId(positionId);
+        dismissSumWarning(entity.getReceiptId());
         positionRepository.delete(entity);
     }
 
@@ -132,12 +139,26 @@ public class PositionServiceImpl implements PositionService {
                 entity.isShared(),
                 entity.isTips(),
                 entity.isLowConfidence(),
+                entity.isLinesMerged(),
                 entity.getSource(),
                 entity.getCreatedAt());
     }
 
     PositionEntity getPosition(long positionId) {
         return positionRepository.findById(positionId).orElseThrow(PositionNotFoundException::new);
+    }
+
+    private void dismissSumWarning(Long receiptId) {
+        if (receiptId == null) {
+            return;
+        }
+        receiptRepository
+                .findById(receiptId)
+                .filter(receipt -> !receipt.isSumWarningDismissed())
+                .ifPresent(receipt -> {
+                    receipt.setSumWarningDismissed(true);
+                    receiptRepository.save(receipt);
+                });
     }
 
     private void requireDraft(long eventId) {

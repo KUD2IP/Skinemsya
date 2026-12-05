@@ -24,5 +24,7 @@
     <include file="db/changelog/changes/20261112-001-user-photo-url.xml"/>
     <include file="db/changelog/changes/20261116-001-free-receipt-parse.xml"/>
     <include file="db/changelog/changes/20261127-001-composite-receipts.xml"/>
+    <include file="db/changelog/changes/20261205-001-position-lines-merged.xml"/>
+    <include file="db/changelog/changes/20261205-002-receipt-sum-warning-dismissed.xml"/>
 
 </databaseChangeLog>

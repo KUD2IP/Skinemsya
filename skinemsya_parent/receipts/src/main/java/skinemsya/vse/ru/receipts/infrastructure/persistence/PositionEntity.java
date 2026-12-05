@@ -44,6 +44,9 @@ public class PositionEntity {
     @Column(name = "low_confidence", nullable = false)
     private boolean lowConfidence;
 
+    @Column(name = "lines_merged", nullable = false)
+    private boolean linesMerged;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "source", nullable = false, length = 20)
     private PositionSource source;
@@ -121,6 +124,14 @@ public class PositionEntity {
 
     public void setLowConfidence(boolean lowConfidence) {
         this.lowConfidence = lowConfidence;
+    }
+
+    public boolean isLinesMerged() {
+        return linesMerged;
+    }
+
+    public void setLinesMerged(boolean linesMerged) {
+        this.linesMerged = linesMerged;
     }
 
     public PositionSource getSource() {

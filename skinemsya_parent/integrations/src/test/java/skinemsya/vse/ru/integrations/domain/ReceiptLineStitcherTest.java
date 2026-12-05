@@ -30,6 +30,7 @@ class ReceiptLineStitcherTest {
         assertThat(stitched.items().get(0).name()).isEqualTo("Картошка фри");
         assertThat(stitched.items().get(0).quantity()).isEqualTo(4);
         assertThat(stitched.items().get(0).totalPrice()).isEqualTo(400);
+        assertThat(stitched.items().get(0).linesMerged()).isTrue();
     }
 
     @Test
@@ -39,6 +40,7 @@ class ReceiptLineStitcherTest {
         var stitched = ReceiptLineStitcher.stitch(List.of(response(photo, 220.0)));
 
         assertThat(stitched.items()).extracting(MlReceiptItem::name).containsExactly("Кола", "Кола зеро");
+        assertThat(stitched.items()).allMatch(item -> !item.linesMerged());
     }
 
     @Test

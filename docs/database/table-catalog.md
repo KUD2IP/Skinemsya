@@ -125,6 +125,7 @@ Ownership means only this module has repositories for the table. Other modules c
 | is_shared | BOOLEAN DEFAULT false | |
 | is_tips | BOOLEAN DEFAULT false | Позиция-чаевые |
 | low_confidence | BOOLEAN DEFAULT false | Низкий confidence ML |
+| lines_merged | BOOLEAN DEFAULT false | Несколько одинаковых строк чека сложены в одну |
 | source | VARCHAR(20) NOT NULL | MANUAL / RECEIPT |
 
 ### position_selections (модуль: receipts)
@@ -155,6 +156,7 @@ Ownership means only this module has repositories for the table. Other modules c
 | file_id | BIGINT FK NOT NULL | |
 | status | VARCHAR(20) NOT NULL | |
 | ml_raw_json | JSONB | |
+| sum_warning_dismissed | BOOLEAN DEFAULT false | Предупреждение о сумме скрыто после ручной правки |
 
 ### files (модуль: files)
 

@@ -135,6 +135,7 @@ public class ReceiptServiceImpl implements ReceiptService {
             position.setSource(PositionSource.RECEIPT);
             position.setTips(isTips(item.name()));
             position.setLowConfidence(item.confidence() == null || item.confidence() < ITEM_LOW_CONFIDENCE);
+            position.setLinesMerged(item.linesMerged());
             position.setCreatedAt(Instant.now());
             positionRepository.save(position);
             itemsSum += lineKopecks;
@@ -322,7 +323,8 @@ public class ReceiptServiceImpl implements ReceiptService {
                 entity.getCreatedAt(),
                 entity.getTotalKopecks(),
                 entity.getItemsSumKopecks(),
-                Receipt.sumMismatch(entity.getTotalKopecks(), entity.getItemsSumKopecks()),
+                !entity.isSumWarningDismissed()
+                        && Receipt.sumMismatch(entity.getTotalKopecks(), entity.getItemsSumKopecks()),
                 fileIdsOf(entity),
                 entity.getPaidByUserId());
     }

@@ -44,6 +44,9 @@ public class ReceiptEntity {
     @Column(name = "items_sum_kopecks")
     private Long itemsSumKopecks;
 
+    @Column(name = "sum_warning_dismissed", nullable = false)
+    private boolean sumWarningDismissed;
+
     @Column(name = "paid_by_user_id")
     private Long paidByUserId;
 
@@ -112,6 +115,14 @@ public class ReceiptEntity {
 
     public void setItemsSumKopecks(Long itemsSumKopecks) {
         this.itemsSumKopecks = itemsSumKopecks;
+    }
+
+    public boolean isSumWarningDismissed() {
+        return sumWarningDismissed;
+    }
+
+    public void setSumWarningDismissed(boolean sumWarningDismissed) {
+        this.sumWarningDismissed = sumWarningDismissed;
     }
 
     public Long getPaidByUserId() {

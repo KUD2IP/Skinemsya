@@ -144,7 +144,7 @@ public final class ReceiptLineReconciler {
         if (quantity > 0) {
             unit = pricePerUnit(item.totalPrice(), quantity);
         }
-        return new MlReceiptItem(item.name(), quantity, unit, item.totalPrice(), item.confidence());
+        return new MlReceiptItem(item.name(), quantity, unit, item.totalPrice(), item.confidence(), item.merged());
     }
 
     private static MlReceiptItem withTotal(MlReceiptItem item, double total) {
@@ -153,7 +153,7 @@ public final class ReceiptLineReconciler {
         if (item.quantity() > 0) {
             unit = pricePerUnit(safeTotal, item.quantity());
         }
-        return new MlReceiptItem(item.name(), item.quantity(), unit, safeTotal, item.confidence());
+        return new MlReceiptItem(item.name(), item.quantity(), unit, safeTotal, item.confidence(), item.merged());
     }
 
     private static Double pricePerUnit(double total, double quantity) {

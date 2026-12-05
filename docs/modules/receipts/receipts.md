@@ -112,8 +112,8 @@ The module must store raw ML JSON only if it does not contain sensitive data bey
 | --- | --- |
 | User uploads receipt before adding manual positions | Allowed |
 | User adds manual positions and then uploads receipt | Allowed; positions are merged in event list |
-| ML returns duplicate items | Keep as separate positions unless normalization rule merges them |
-| User edits receipt position | Edited position is used for calculation |
+| ML returns duplicate items | Same dish name is summed into one position and marked `linesMerged`. Different names stay separate, even when a photo overlap left a copy |
+| User edits receipt position | Edited position is used for calculation. The receipt total mismatch warning is dismissed |
 | User deletes receipt position | Position excluded from calculation |
 | ML fails | Receipt failed, manual position flow remains available |
 | Distribution already started | Position edits are blocked |

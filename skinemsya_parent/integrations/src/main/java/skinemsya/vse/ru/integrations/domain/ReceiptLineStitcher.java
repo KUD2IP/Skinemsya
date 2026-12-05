@@ -118,7 +118,7 @@ public final class ReceiptLineStitcher {
             double totalPrice = existing.totalPrice() + item.totalPrice();
             Double unitPrice = quantity > 0 ? totalPrice / quantity : null;
             Double confidence = minConfidence(existing.confidence(), item.confidence());
-            merged.put(key, new MlReceiptItem(existing.name(), quantity, unitPrice, totalPrice, confidence));
+            merged.put(key, new MlReceiptItem(existing.name(), quantity, unitPrice, totalPrice, confidence, true));
         }
         return List.copyOf(merged.values());
     }
