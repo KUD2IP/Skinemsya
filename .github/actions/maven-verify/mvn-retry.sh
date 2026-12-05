@@ -3,7 +3,7 @@
 set -uo pipefail
 
 attempt=1
-max=5
+max="${MVN_RETRY_ATTEMPTS:-5}"
 
 while true; do
   log=$(mktemp)
@@ -13,7 +13,7 @@ while true; do
     rm -f "$log"
     exit 0
   fi
-  if ! grep -q "status code: 429" "$log"; then
+  if ! grep -Eq "status code: 429|Return code is: 429" "$log"; then
     rm -f "$log"
     exit "$code"
   fi

@@ -1,8 +1,15 @@
 # syntax=docker/dockerfile:1
 
-FROM eclipse-temurin:21-jdk-jammy AS build
+FROM maven:3.9.11-eclipse-temurin-21 AS build
 WORKDIR /workspace
+ENTRYPOINT []
 
+# Maven Central rate-limits CI. One download thread, and wait for Retry-After up to 8 minutes
+# instead of failing when the server asks for longer than the default 5.
+ENV MAVEN_ARGS="-B -Daether.connector.basic.threads=1 -Daether.connector.basic.downstreamThreads=1 -Daether.transport.http.retryHandler.count=3 -Daether.transport.http.retryHandler.interval=10000 -Daether.transport.http.retryHandler.intervalMax=480000"
+ENV MVN_RETRY_ATTEMPTS=3
+
+COPY .github/actions/maven-verify/mvn-retry.sh /usr/local/bin/mvn-retry.sh
 COPY pom.xml .
 COPY skinemsya_parent/pom.xml skinemsya_parent/pom.xml
 COPY skinemsya_parent/app/pom.xml skinemsya_parent/app/pom.xml
@@ -19,13 +26,10 @@ COPY skinemsya_parent/payments/pom.xml skinemsya_parent/payments/pom.xml
 COPY skinemsya_parent/notifications/pom.xml skinemsya_parent/notifications/pom.xml
 COPY skinemsya_parent/subscriptions/pom.xml skinemsya_parent/subscriptions/pom.xml
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends maven \
-    && rm -rf /var/lib/apt/lists/* \
-    && mvn -pl skinemsya_parent/app -am dependency:go-offline -B
+RUN bash /usr/local/bin/mvn-retry.sh -pl skinemsya_parent/app -am dependency:go-offline
 
 COPY skinemsya_parent skinemsya_parent
-RUN mvn -pl skinemsya_parent/app -am -DskipTests package -B
+RUN bash /usr/local/bin/mvn-retry.sh -pl skinemsya_parent/app -am -DskipTests package
 
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
