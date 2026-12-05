@@ -39,7 +39,7 @@ jobs:
           cache: maven
 
       - name: Build for CodeQL
-        run: mvn -B -pl skinemsya_parent/app -am -DskipTests package
+        run: bash .github/actions/maven-verify/mvn-retry.sh -B -pl skinemsya_parent/app -am -DskipTests package
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
