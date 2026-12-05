@@ -435,6 +435,7 @@ class EventServiceTest {
     }
 
     private static Event domainEvent(long id, EventStatus status) {
-        return new Event(id, GROUP_ID, "Dinner", "Desc", PAYER_ID, CREATOR_ID, status, 4, Instant.now(), Instant.now());
+        return new Event(
+                id, GROUP_ID, "Dinner", "Desc", PAYER_ID, CREATOR_ID, status, 4, Instant.now(), Instant.now(), false);
     }
 }

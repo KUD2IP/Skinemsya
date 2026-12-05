@@ -21,6 +21,7 @@ import skinemsya.vse.ru.events.api.dto.CreateEventRequest;
 import skinemsya.vse.ru.events.api.dto.CreateOneOffEventRequest;
 import skinemsya.vse.ru.events.api.dto.EventResponse;
 import skinemsya.vse.ru.events.api.dto.InviteLinkResponse;
+import skinemsya.vse.ru.events.api.dto.SetCompositeRequest;
 import skinemsya.vse.ru.events.api.dto.UpdateEventRequest;
 import skinemsya.vse.ru.events.api.dto.UpdateExpectedParticipantsRequest;
 import skinemsya.vse.ru.events.application.EventAccessPort;
@@ -158,6 +159,15 @@ public class EventController {
                 userId);
     }
 
+    @PutMapping("/api/v1/events/{eventId}/composite")
+    public EventResponse setComposite(
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser,
+            @PathVariable long eventId,
+            @Valid @RequestBody SetCompositeRequest request) {
+        long userId = requireUserId(authenticatedUser);
+        return toResponse(eventService.setComposite(eventId, userId, request.composite()), userId);
+    }
+
     @DeleteMapping("/api/v1/events/{eventId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteEvent(@AuthenticationPrincipal AuthenticatedUser authenticatedUser, @PathVariable long eventId) {
@@ -242,6 +252,8 @@ public class EventController {
                 eventAccessPort.countParticipants(event.id()),
                 eventAccessPort.isParticipant(event.id(), userId),
                 group.type() == skinemsya.vse.ru.groups.domain.GroupType.ONE_OFF,
+                event.composite(),
+                eventAccessPort.payersRequisitesReady(event.id()),
                 event.createdAt(),
                 event.updatedAt());
     }

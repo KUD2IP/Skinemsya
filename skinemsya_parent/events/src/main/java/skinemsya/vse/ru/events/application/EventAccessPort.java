@@ -12,6 +12,10 @@ public interface EventAccessPort {
 
     long getPayerId(long eventId);
 
+    boolean isComposite(long eventId);
+
+    boolean payersRequisitesReady(long eventId);
+
     EventStatus getStatus(long eventId);
 
     void requireParticipant(long eventId, long userId);

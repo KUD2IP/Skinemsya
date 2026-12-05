@@ -46,6 +46,9 @@ public class EventEntity {
     @Column(name = "expected_participant_count", nullable = false)
     private Integer expectedParticipantCount;
 
+    @Column(name = "composite", nullable = false)
+    private boolean composite;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -125,6 +128,14 @@ public class EventEntity {
 
     public void setExpectedParticipantCount(Integer expectedParticipantCount) {
         this.expectedParticipantCount = expectedParticipantCount;
+    }
+
+    public boolean isComposite() {
+        return composite;
+    }
+
+    public void setComposite(boolean composite) {
+        this.composite = composite;
     }
 
     public Instant getCreatedAt() {

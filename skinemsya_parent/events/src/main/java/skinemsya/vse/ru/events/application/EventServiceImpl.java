@@ -8,6 +8,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import skinemsya.vse.ru.common.api.PageRequest;
 import skinemsya.vse.ru.common.api.PageResult;
+import skinemsya.vse.ru.common.domain.DomainException;
+import skinemsya.vse.ru.common.domain.ErrorCode;
 import skinemsya.vse.ru.common.event.EventCompleted;
 import skinemsya.vse.ru.common.event.EventParticipantsChanged;
 import skinemsya.vse.ru.common.event.EventSentToDistribution;
@@ -141,6 +143,19 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         entity.setDescription(normalizeDescription(description));
         entity.setPayerId(payerId);
         entity.setExpectedParticipantCount(expectedParticipantCount);
+        entity.setUpdatedAt(Instant.now());
+        return eventMapper.toDomain(eventRepository.save(entity));
+    }
+
+    @Override
+    public Event setComposite(long eventId, long requesterId, boolean composite) {
+        var entity = getActiveEvent(eventId);
+        groupAccessService.requireMember(entity.getGroupId(), requesterId);
+        requireDraft(entity);
+        if (entity.getPayerId() != requesterId && entity.getCreatedBy() != requesterId) {
+            throw new DomainException(ErrorCode.AUTHORIZATION_ERROR, "Составной чек может включить организатор");
+        }
+        entity.setComposite(composite);
         entity.setUpdatedAt(Instant.now());
         return eventMapper.toDomain(eventRepository.save(entity));
     }
@@ -314,6 +329,23 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
 
     @Override
     @Transactional(readOnly = true)
+    public boolean isComposite(long eventId) {
+        return getActiveEvent(eventId).isComposite();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean payersRequisitesReady(long eventId) {
+        for (long payerId : settlementCreditorIds(getActiveEvent(eventId))) {
+            if (!PayoutRequisites.hasAny(userService.getPaymentDetails(payerId))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public EventStatus getStatus(long eventId) {
         return getActiveEvent(eventId).getStatus();
     }
@@ -366,7 +398,7 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
     @Override
     public Event closeByPayer(long eventId, long payerId) {
         var entity = getActiveEvent(eventId);
-        if (entity.getPayerId() != payerId) {
+        if (entity.getPayerId() != payerId && entity.getCreatedBy() != payerId) {
             throw new EventCloseAccessRequiredException();
         }
         if (entity.getStatus() == EventStatus.COMPLETED) {
@@ -391,9 +423,10 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
             throw new EventDistributionAccessRequiredException();
         }
         distributionReadinessPort.assertReadyForDistribution(eventId);
-        var paymentDetails = userService.getPaymentDetails(entity.getPayerId());
-        if (!PayoutRequisites.hasAny(paymentDetails)) {
-            throw new PaymentDetailsMissingException();
+        for (long payerId : settlementCreditorIds(entity)) {
+            if (!PayoutRequisites.hasAny(userService.getPaymentDetails(payerId))) {
+                throw new PaymentDetailsMissingException();
+            }
         }
 
         entity.setStatus(EventStatus.DISTRIBUTION);
@@ -514,6 +547,11 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         if (payerId != creatorId) {
             addParticipant(eventId, payerId);
         }
+    }
+
+    private List<Long> settlementCreditorIds(EventEntity entity) {
+        return distributionReadinessPort.settlementCreditorIds(
+                entity.getId(), entity.getPayerId(), entity.isComposite());
     }
 
     private void addParticipant(long eventId, long userId) {

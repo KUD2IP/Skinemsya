@@ -7,11 +7,14 @@ import java.math.RoundingMode;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import skinemsya.vse.ru.common.domain.DomainException;
+import skinemsya.vse.ru.common.domain.ErrorCode;
 import skinemsya.vse.ru.events.application.EventAccessPort;
 import skinemsya.vse.ru.events.domain.EventStatus;
 import skinemsya.vse.ru.files.application.FileService;
@@ -19,6 +22,7 @@ import skinemsya.vse.ru.integrations.application.MlServiceClient;
 import skinemsya.vse.ru.integrations.domain.MlReceiptItem;
 import skinemsya.vse.ru.integrations.domain.MlReceiptResponse;
 import skinemsya.vse.ru.integrations.domain.ReceiptLineReconciler;
+import skinemsya.vse.ru.integrations.domain.ReceiptLineStitcher;
 import skinemsya.vse.ru.receipts.domain.PositionSource;
 import skinemsya.vse.ru.receipts.domain.Receipt;
 import skinemsya.vse.ru.receipts.domain.ReceiptStatus;
@@ -27,6 +31,8 @@ import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionEntity;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionSelectionRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptEntity;
+import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptFileEntity;
+import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptFileRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.SharedPositionTargetRepository;
 
@@ -37,6 +43,7 @@ public class ReceiptServiceImpl implements ReceiptService {
     private static final double ITEM_LOW_CONFIDENCE = 0.7;
 
     private final ReceiptRepository receiptRepository;
+    private final ReceiptFileRepository receiptFileRepository;
     private final PositionRepository positionRepository;
     private final PositionSelectionRepository selectionRepository;
     private final SharedPositionTargetRepository sharedTargetRepository;
@@ -48,6 +55,7 @@ public class ReceiptServiceImpl implements ReceiptService {
 
     public ReceiptServiceImpl(
             ReceiptRepository receiptRepository,
+            ReceiptFileRepository receiptFileRepository,
             PositionRepository positionRepository,
             PositionSelectionRepository selectionRepository,
             SharedPositionTargetRepository sharedTargetRepository,
@@ -57,6 +65,7 @@ public class ReceiptServiceImpl implements ReceiptService {
             ReceiptParseAccess receiptParseAccess,
             ObjectMapper objectMapper) {
         this.receiptRepository = receiptRepository;
+        this.receiptFileRepository = receiptFileRepository;
         this.positionRepository = positionRepository;
         this.selectionRepository = selectionRepository;
         this.sharedTargetRepository = sharedTargetRepository;
@@ -68,32 +77,31 @@ public class ReceiptServiceImpl implements ReceiptService {
     }
 
     @Override
-    public Receipt processReceipt(long eventId, long fileId, long userId) {
+    public Receipt processReceipt(long eventId, List<Long> fileIds, Long payerId, long userId) {
+        List<Long> photos = validatePhotos(fileIds);
         requireDraft(eventId);
         eventAccessPort.requireParticipant(eventId, userId);
         receiptParseAccess.authorizeParse(userId);
 
-        var file = fileService.requireById(fileId);
-        byte[] imageBytes;
-        try (var stream = fileService.getContent(fileId, userId, false)) {
-            imageBytes = stream.readAllBytes();
-        } catch (IOException ex) {
-            throw new IllegalStateException("Failed to read receipt file", ex);
+        Long paidBy = null;
+        if (eventAccessPort.isComposite(eventId)) {
+            long resolvedPayer = payerId != null ? payerId : userId;
+            eventAccessPort.requireParticipant(eventId, resolvedPayer);
+            paidBy = resolvedPayer;
         }
 
-        String imageSha256 = sha256(imageBytes);
         var receipt = new ReceiptEntity();
         receipt.setEventId(eventId);
-        receipt.setFileId(fileId);
+        receipt.setFileId(photos.get(0));
+        receipt.setPaidByUserId(paidBy);
         receipt.setStatus(ReceiptStatus.PROCESSING);
-        receipt.setImageSha256(imageSha256);
         receipt.setCreatedAt(Instant.now());
         receipt = receiptRepository.save(receipt);
+        savePhotoOrder(receipt.getId(), photos);
 
         MlReceiptResponse mlResponse;
         try {
-            mlResponse = ReceiptLineReconciler.reconcile(
-                    resolveRecognition(imageSha256, imageBytes, file.mimeType(), userId));
+            mlResponse = recognizePhotos(receipt, photos, userId);
             receipt.setMlRawJson(objectMapper.writeValueAsString(mlResponse));
         } catch (DomainException ex) {
             receipt.setStatus(ReceiptStatus.FAILED);
@@ -148,6 +156,21 @@ public class ReceiptServiceImpl implements ReceiptService {
     }
 
     @Override
+    public Receipt assignPayer(long eventId, long receiptId, long payerId, long userId) {
+        requireDraft(eventId);
+        eventAccessPort.requireParticipant(eventId, userId);
+        if (!eventAccessPort.isComposite(eventId)) {
+            throw new DomainException(
+                    ErrorCode.DOMAIN_RULE_VIOLATION, "Плательщика чека можно указать только в составном чеке");
+        }
+        eventAccessPort.requireParticipant(eventId, payerId);
+        var receipt =
+                receiptRepository.findByIdAndEventId(receiptId, eventId).orElseThrow(ReceiptNotFoundException::new);
+        receipt.setPaidByUserId(payerId);
+        return toDomain(receiptRepository.save(receipt));
+    }
+
+    @Override
     public Receipt splitTips(long eventId, long receiptId, long userId) {
         requireDraft(eventId);
         eventAccessPort.requireParticipant(eventId, userId);
@@ -170,7 +193,7 @@ public class ReceiptServiceImpl implements ReceiptService {
         eventAccessPort.requireParticipant(eventId, userId);
         var receipt =
                 receiptRepository.findByIdAndEventId(receiptId, eventId).orElseThrow(ReceiptNotFoundException::new);
-        long fileId = receipt.getFileId();
+        List<Long> fileIds = fileIdsOf(receipt);
 
         List<Long> positionIds = positionRepository.findByReceiptId(receiptId).stream()
                 .filter(position -> eventId == position.getEventId())
@@ -182,10 +205,14 @@ public class ReceiptServiceImpl implements ReceiptService {
             positionRepository.deleteAllById(positionIds);
             positionRepository.flush();
         }
+        receiptFileRepository.deleteByReceiptId(receiptId);
+        receiptFileRepository.flush();
         receiptRepository.delete(receipt);
         receiptRepository.flush();
-        if (receiptRepository.findByFileId(fileId).isEmpty()) {
-            fileService.delete(fileId);
+        for (long fileId : fileIds) {
+            if (receiptRepository.findByFileId(fileId).isEmpty() && !receiptFileRepository.existsByFileId(fileId)) {
+                fileService.delete(fileId);
+            }
         }
     }
 
@@ -194,8 +221,53 @@ public class ReceiptServiceImpl implements ReceiptService {
     public List<Receipt> listByEvent(long eventId, long userId) {
         eventAccessPort.requireParticipant(eventId, userId);
         return receiptRepository.findByEventIdOrderByCreatedAtDesc(eventId).stream()
-                .map(ReceiptServiceImpl::toDomain)
+                .map(this::toDomain)
                 .toList();
+    }
+
+    private MlReceiptResponse recognizePhotos(ReceiptEntity receipt, List<Long> fileIds, long userId) {
+        List<MlReceiptResponse> parts = new ArrayList<>();
+        for (long fileId : fileIds) {
+            var file = fileService.requireById(fileId);
+            byte[] imageBytes = readBytes(fileId, userId);
+            if (receipt.getImageSha256() == null) {
+                receipt.setImageSha256(sha256(imageBytes));
+            }
+            parts.add(ReceiptLineReconciler.reconcile(
+                    resolveRecognition(sha256(imageBytes), imageBytes, file.mimeType(), userId)));
+        }
+        return ReceiptLineStitcher.stitch(parts);
+    }
+
+    private void savePhotoOrder(long receiptId, List<Long> fileIds) {
+        for (int index = 0; index < fileIds.size(); index++) {
+            var row = new ReceiptFileEntity();
+            row.setReceiptId(receiptId);
+            row.setFileId(fileIds.get(index));
+            row.setSortOrder(index);
+            receiptFileRepository.save(row);
+        }
+    }
+
+    private static List<Long> validatePhotos(List<Long> fileIds) {
+        if (fileIds == null || fileIds.isEmpty()) {
+            throw new DomainException(ErrorCode.VALIDATION_ERROR, "Добавьте хотя бы одно фото чека");
+        }
+        if (fileIds.size() > ReceiptLineStitcher.MAX_PHOTOS) {
+            throw new DomainException(ErrorCode.VALIDATION_ERROR, "Можно загрузить не больше 5 фото одного чека");
+        }
+        if (new HashSet<>(fileIds).size() != fileIds.size()) {
+            throw new DomainException(ErrorCode.VALIDATION_ERROR, "Одно и то же фото указано дважды");
+        }
+        return List.copyOf(fileIds);
+    }
+
+    private byte[] readBytes(long fileId, long userId) {
+        try (var stream = fileService.getContent(fileId, userId, false)) {
+            return stream.readAllBytes();
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to read receipt file", ex);
+        }
     }
 
     private MlReceiptResponse resolveRecognition(String imageSha256, byte[] imageBytes, String mimeType, long userId) {
@@ -241,7 +313,7 @@ public class ReceiptServiceImpl implements ReceiptService {
         }
     }
 
-    private static Receipt toDomain(ReceiptEntity entity) {
+    private Receipt toDomain(ReceiptEntity entity) {
         return new Receipt(
                 entity.getId(),
                 entity.getEventId(),
@@ -250,6 +322,18 @@ public class ReceiptServiceImpl implements ReceiptService {
                 entity.getCreatedAt(),
                 entity.getTotalKopecks(),
                 entity.getItemsSumKopecks(),
-                Receipt.sumMismatch(entity.getTotalKopecks(), entity.getItemsSumKopecks()));
+                Receipt.sumMismatch(entity.getTotalKopecks(), entity.getItemsSumKopecks()),
+                fileIdsOf(entity),
+                entity.getPaidByUserId());
+    }
+
+    private List<Long> fileIdsOf(ReceiptEntity entity) {
+        List<Long> fileIds = receiptFileRepository.findByReceiptIdOrderBySortOrderAsc(entity.getId()).stream()
+                .map(ReceiptFileEntity::getFileId)
+                .toList();
+        if (fileIds.isEmpty() && entity.getFileId() != null) {
+            return List.of(entity.getFileId());
+        }
+        return fileIds;
     }
 }

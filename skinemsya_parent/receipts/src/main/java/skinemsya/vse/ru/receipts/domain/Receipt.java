@@ -1,6 +1,7 @@
 package skinemsya.vse.ru.receipts.domain;
 
 import java.time.Instant;
+import java.util.List;
 
 public record Receipt(
         long id,
@@ -10,7 +11,9 @@ public record Receipt(
         Instant createdAt,
         Long totalKopecks,
         Long itemsSumKopecks,
-        boolean sumMismatch) {
+        boolean sumMismatch,
+        List<Long> fileIds,
+        Long paidByUserId) {
 
     public static boolean sumMismatch(Long totalKopecks, Long itemsSumKopecks) {
         if (totalKopecks == null || itemsSumKopecks == null) {

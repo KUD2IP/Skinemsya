@@ -6,7 +6,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -45,7 +44,7 @@ class DebtServiceImplRecalculateTest {
         var paid = new DebtEntity();
         paid.setStatus(DebtStatus.PAID);
         paid.setAmountKopecks(5_000L);
-        when(debtRepository.findByEventIdAndDebtorId(10L, 2L)).thenReturn(Optional.of(paid));
+        when(debtRepository.findByEventIdAndDebtorId(10L, 2L)).thenReturn(List.of(paid));
 
         debtService.recalculateUnpaidDebts(10L);
 

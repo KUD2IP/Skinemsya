@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261127-001-composite-receipts" author="skinemsya">
+        <validCheckSum>9:a6a7ebeb07e21e22162ca9ff1fadd476</validCheckSum>
+        <addColumn tableName="events">
+            <column name="composite" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+
+        <addColumn tableName="receipts">
+            <column name="paid_by_user_id" type="BIGINT">
+                <constraints foreignKeyName="fk_receipts_paid_by" references="users(id)"/>
+            </column>
+        </addColumn>
+
+        <createTable tableName="receipt_files">
+            <column name="id" type="BIGSERIAL">
+                <constraints primaryKey="true" nullable="false" primaryKeyName="pk_receipt_files"/>
+            </column>
+            <column name="receipt_id" type="BIGINT">
+                <constraints nullable="false" foreignKeyName="fk_receipt_files_receipt" references="receipts(id)"/>
+            </column>
+            <column name="file_id" type="BIGINT">
+                <constraints nullable="false" foreignKeyName="fk_receipt_files_file" references="files(id)"/>
+            </column>
+            <column name="sort_order" type="INT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addUniqueConstraint tableName="receipt_files" columnNames="receipt_id, file_id"
+                             constraintName="uq_receipt_files_receipt_file"/>
+        <createIndex tableName="receipt_files" indexName="idx_receipt_files_receipt_id">
+            <column name="receipt_id"/>
+        </createIndex>
+
+        <sql>
+            DELETE FROM debts extra
+            WHERE extra.id IN (
+                SELECT duplicate.id
+                FROM debts duplicate
+                JOIN debts keeper
+                  ON keeper.event_id = duplicate.event_id
+                 AND keeper.debtor_id = duplicate.debtor_id
+                 AND keeper.creditor_id = duplicate.creditor_id
+                 AND keeper.id &lt;&gt; duplicate.id
+                WHERE NOT EXISTS (SELECT 1 FROM payments payment WHERE payment.debt_id = duplicate.id)
+                  AND (
+                    EXISTS (SELECT 1 FROM payments payment WHERE payment.debt_id = keeper.id)
+                    OR keeper.id &lt; duplicate.id
+                  )
+            );
+        </sql>
+
+        <addUniqueConstraint tableName="debts" columnNames="event_id, debtor_id, creditor_id"
+                             constraintName="uq_debts_event_debtor_creditor"/>
+    </changeSet>
+
+</databaseChangeLog>

@@ -44,6 +44,9 @@ public class ReceiptEntity {
     @Column(name = "items_sum_kopecks")
     private Long itemsSumKopecks;
 
+    @Column(name = "paid_by_user_id")
+    private Long paidByUserId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -109,6 +112,14 @@ public class ReceiptEntity {
 
     public void setItemsSumKopecks(Long itemsSumKopecks) {
         this.itemsSumKopecks = itemsSumKopecks;
+    }
+
+    public Long getPaidByUserId() {
+        return paidByUserId;
+    }
+
+    public void setPaidByUserId(Long paidByUserId) {
+        this.paidByUserId = paidByUserId;
     }
 
     public Instant getCreatedAt() {

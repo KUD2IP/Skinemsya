@@ -16,5 +16,7 @@ public record EventResponse(
         long joinedCount,
         boolean currentUserJoined,
         boolean oneOff,
+        boolean composite,
+        boolean payersRequisitesReady,
         Instant createdAt,
         Instant updatedAt) {}

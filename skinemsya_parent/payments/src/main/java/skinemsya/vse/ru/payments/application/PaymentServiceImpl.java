@@ -132,9 +132,7 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Override
     public List<Payment> confirmAllForEvent(long eventId, long payerId) {
-        if (eventAccessPort.getPayerId(eventId) != payerId) {
-            throw new PaymentAccessDeniedException();
-        }
+        eventAccessPort.requireParticipant(eventId, payerId);
 
         var debts = debtRepository.findByEventId(eventId);
         List<Payment> confirmed = new ArrayList<>();

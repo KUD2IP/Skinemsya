@@ -1,6 +1,7 @@
 package skinemsya.vse.ru.receipts.api.dto;
 
 import java.time.Instant;
+import java.util.List;
 import skinemsya.vse.ru.receipts.domain.Receipt;
 import skinemsya.vse.ru.receipts.domain.ReceiptStatus;
 
@@ -12,7 +13,9 @@ public record ReceiptResponse(
         Instant createdAt,
         Long totalKopecks,
         Long itemsSumKopecks,
-        boolean sumMismatch) {
+        boolean sumMismatch,
+        List<Long> fileIds,
+        Long paidByUserId) {
     public static ReceiptResponse from(Receipt receipt) {
         return new ReceiptResponse(
                 receipt.id(),
@@ -22,6 +25,8 @@ public record ReceiptResponse(
                 receipt.createdAt(),
                 receipt.totalKopecks(),
                 receipt.itemsSumKopecks(),
-                receipt.sumMismatch());
+                receipt.sumMismatch(),
+                receipt.fileIds(),
+                receipt.paidByUserId());
     }
 }

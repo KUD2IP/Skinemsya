@@ -12,4 +12,5 @@ public record Event(
         EventStatus status,
         int expectedParticipantCount,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        boolean composite) {}

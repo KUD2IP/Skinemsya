@@ -28,6 +28,8 @@ public interface EventService {
 
     Event updateExpectedParticipantCount(long eventId, long requesterId, int expectedParticipantCount);
 
+    Event setComposite(long eventId, long requesterId, boolean composite);
+
     Optional<Event> findById(long eventId);
 
     String inviteCode(long eventId);

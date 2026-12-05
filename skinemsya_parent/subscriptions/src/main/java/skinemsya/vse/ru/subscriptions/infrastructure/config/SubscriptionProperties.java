@@ -26,7 +26,7 @@ public record SubscriptionProperties(
             maxParsesPerDay = 100;
         }
         if (freeParses <= 0) {
-            freeParses = 1;
+            freeParses = 3;
         }
         if (yookassa == null) {
             yookassa = new YooKassa("", "", "", 1, true);

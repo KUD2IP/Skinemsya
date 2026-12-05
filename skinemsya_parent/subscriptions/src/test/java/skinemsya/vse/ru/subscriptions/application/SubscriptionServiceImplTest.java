@@ -72,7 +72,7 @@ class SubscriptionServiceImplTest {
     @BeforeEach
     void setUp() {
         var properties = new SubscriptionProperties(
-                true, 4900, 30, 30, 2, 1, new SubscriptionProperties.YooKassa("", "", "https://app", 1, false));
+                true, 4900, 30, 30, 2, 3, new SubscriptionProperties.YooKassa("", "", "https://app", 1, false));
         var telegram = new TelegramIntegrationProperties("token", 86_400, "https://app", "", "bot", "app", false);
         service = new SubscriptionServiceImpl(
                 properties,
@@ -101,7 +101,7 @@ class SubscriptionServiceImplTest {
     void refusesParseWithoutActiveSubscription() {
         var spent = new FreeParseEntity();
         spent.setUserId(5L);
-        spent.setUsedCount(1);
+        spent.setUsedCount(3);
         when(freeParseRepository.findById(5L)).thenReturn(Optional.of(spent));
         when(subscriptionRepository.findByUserId(5L)).thenReturn(Optional.empty());
 

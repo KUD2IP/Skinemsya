@@ -1,5 +1,6 @@
 package skinemsya.vse.ru.events.application;
 
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.stereotype.Component;
 import skinemsya.vse.ru.events.domain.exception.NoPositionsException;
@@ -21,5 +22,10 @@ public class NoOpDistributionReadinessPort implements DistributionReadinessPort 
     @Override
     public long sumTotalKopecks(long eventId) {
         return 0;
+    }
+
+    @Override
+    public List<Long> settlementCreditorIds(long eventId, long eventPayerId, boolean composite) {
+        return List.of(eventPayerId);
     }
 }

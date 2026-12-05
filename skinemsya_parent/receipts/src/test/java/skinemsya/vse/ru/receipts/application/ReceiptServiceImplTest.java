@@ -28,6 +28,7 @@ import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionEntity;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionSelectionRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptEntity;
+import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptFileRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.SharedPositionTargetRepository;
 
@@ -36,6 +37,9 @@ class ReceiptServiceImplTest {
 
     @Mock
     private ReceiptRepository receiptRepository;
+
+    @Mock
+    private ReceiptFileRepository receiptFileRepository;
 
     @Mock
     private PositionRepository positionRepository;
@@ -64,6 +68,7 @@ class ReceiptServiceImplTest {
     void setUp() {
         service = new ReceiptServiceImpl(
                 receiptRepository,
+                receiptFileRepository,
                 positionRepository,
                 selectionRepository,
                 sharedTargetRepository,
