@@ -27,6 +27,7 @@ import skinemsya.vse.ru.receipts.api.dto.UpdatePositionRequest;
 import skinemsya.vse.ru.receipts.application.PositionAvailabilityService;
 import skinemsya.vse.ru.receipts.application.PositionService;
 import skinemsya.vse.ru.receipts.application.SelectionService;
+import skinemsya.vse.ru.receipts.domain.Position;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
 
 @RestController
@@ -136,6 +137,18 @@ public class PositionController {
         long userId = requireUserId(authenticatedUser);
         var position = positionService.split(id, userId, request.shareCount());
         selectionService.reopenSoldOutParticipants(position.eventId());
+        return withAvailability(position, userId);
+    }
+
+    @PostMapping("/api/v1/positions/{id}/unsplit")
+    public PositionResponse unsplitPosition(
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser, @PathVariable long id) {
+        long userId = requireUserId(authenticatedUser);
+        var position = positionService.unsplit(id, userId);
+        return withAvailability(position, userId);
+    }
+
+    private PositionResponse withAvailability(Position position, long userId) {
         var entity = positionRepository.findById(position.id()).orElseThrow();
         var availability = positionAvailabilityService.availabilityFor(entity, userId);
         var selectedBy =

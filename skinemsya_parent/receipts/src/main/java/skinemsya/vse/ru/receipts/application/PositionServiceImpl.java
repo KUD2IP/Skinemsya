@@ -15,6 +15,7 @@ import skinemsya.vse.ru.receipts.domain.exception.PositionCannotBeSplitException
 import skinemsya.vse.ru.receipts.domain.exception.PositionNotFoundException;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionEntity;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
+import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionSelectionEntity;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionSelectionRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.SharedPositionTargetRepository;
@@ -140,35 +141,108 @@ public class PositionServiceImpl implements PositionService {
     public Position split(long positionId, long userId, int shareCount) {
         var entity = getPosition(positionId);
         long eventId = entity.getEventId();
-        if (eventAccessPort.getStatus(eventId) != EventStatus.DISTRIBUTION) {
-            throw new EventNotInDistributionException();
-        }
+        EventStatus status = eventAccessPort.getStatus(eventId);
         eventAccessPort.requireParticipant(eventId, userId);
-        if (eventAccessPort.isSelectionCompleted(eventId, userId)) {
-            throw new PositionCannotBeSplitException("Нельзя разделить блюдо после подтверждения выбора");
-        }
-        if (entity.isShared()) {
-            throw new PositionCannotBeSplitException("Общую позицию нельзя делить на доли");
-        }
-        if (PositionAvailabilityService.toIntUnits(entity.getQuantity()) != 1) {
-            throw new PositionCannotBeSplitException("На доли можно разделить только позицию с количеством 1");
-        }
         int maxShares = Math.max(eventAccessPort.getExpectedParticipantCount(eventId), 2);
         if (shareCount < 2 || shareCount > maxShares) {
             throw new PositionCannotBeSplitException("Число долей должно быть от 2 до " + maxShares);
         }
-        int claimedShares = 0;
-        for (var selection : selectionRepository.findByPositionId(positionId)) {
-            if (eventAccessPort.isSelectionCompleted(eventId, selection.getUserId())) {
-                throw new PositionCannotBeSplitException("Нельзя менять деление: выбор по этому блюду уже подтверждён");
-            }
-            claimedShares += PositionAvailabilityService.toIntUnits(selection.getSelectedQuantity());
+        if (PositionAvailabilityService.toIntUnits(entity.getQuantity()) < 1) {
+            throw new PositionCannotBeSplitException("На доли можно разделить позицию, в которой есть хотя бы 1 штука");
         }
-        if (shareCount < claimedShares) {
-            throw new PositionCannotBeSplitException("Нельзя уменьшить деление: уже взято " + claimedShares + " долей");
+
+        if (status == EventStatus.DRAFT) {
+            if (entity.isShared()) {
+                entity.setShared(false);
+                sharedTargetRepository.deleteByPositionId(positionId);
+            }
+        } else {
+            requireOpenForSplitChange(entity, userId);
+        }
+
+        var selections = selectionRepository.findByPositionId(positionId);
+        if (isSplit(entity)) {
+            int claimedShares = selections.stream()
+                    .mapToInt(selection -> PositionAvailabilityService.toIntUnits(selection.getSelectedQuantity()))
+                    .sum();
+            if (shareCount < claimedShares) {
+                throw new PositionCannotBeSplitException(
+                        "Нельзя уменьшить деление: уже взято " + claimedShares + " долей");
+            }
+        } else {
+            convertUnitsToShares(entity, selections, shareCount);
         }
         entity.setSplitCount(shareCount);
         return toDomain(positionRepository.save(entity));
+    }
+
+    @Override
+    public Position unsplit(long positionId, long userId) {
+        var entity = getPosition(positionId);
+        long eventId = entity.getEventId();
+        EventStatus status = eventAccessPort.getStatus(eventId);
+        eventAccessPort.requireParticipant(eventId, userId);
+        if (!isSplit(entity)) {
+            return toDomain(entity);
+        }
+        if (status != EventStatus.DRAFT) {
+            requireOpenForSplitChange(entity, userId);
+            if (!selectionRepository.findByPositionId(positionId).isEmpty()) {
+                throw new PositionCannotBeSplitException(
+                        "Нельзя отменить деление: доли уже взяли, попросите снять выбор");
+            }
+        }
+        entity.setSplitCount(null);
+        return toDomain(positionRepository.save(entity));
+    }
+
+    private void requireOpenForSplitChange(PositionEntity entity, long userId) {
+        long eventId = entity.getEventId();
+        if (eventAccessPort.getStatus(eventId) != EventStatus.DISTRIBUTION) {
+            throw new EventNotInDistributionException();
+        }
+        if (eventAccessPort.isSelectionCompleted(eventId, userId)) {
+            throw new PositionCannotBeSplitException("Нельзя менять деление после подтверждения выбора");
+        }
+        if (entity.isShared()) {
+            throw new PositionCannotBeSplitException("Общую позицию нельзя делить на доли");
+        }
+        for (var selection : selectionRepository.findByPositionId(entity.getId())) {
+            if (eventAccessPort.isSelectionCompleted(eventId, selection.getUserId())) {
+                throw new PositionCannotBeSplitException("Нельзя менять деление: выбор по этому блюду уже подтверждён");
+            }
+        }
+    }
+
+    private void convertUnitsToShares(PositionEntity entity, List<PositionSelectionEntity> selections, int shareCount) {
+        int units = PositionAvailabilityService.toIntUnits(entity.getQuantity());
+        // До деления выбор одной штуки оставляет человеку одну долю, чтобы остальные доли остались свободными.
+        if (units <= 1) {
+            for (var selection : selections) {
+                int taken = PositionAvailabilityService.toIntUnits(selection.getSelectedQuantity());
+                if (taken > shareCount) {
+                    throw new PositionCannotBeSplitException("Нельзя уменьшить деление: уже взято " + taken + " долей");
+                }
+            }
+            return;
+        }
+        for (var selection : selections) {
+            int taken = PositionAvailabilityService.toIntUnits(selection.getSelectedQuantity());
+            if ((long) taken * shareCount % units != 0) {
+                throw new PositionCannotBeSplitException(
+                        "Кто-то уже взял штуки этой позиции. Попросите снять выбор или выберите число долей,"
+                                + " кратное " + units);
+            }
+        }
+        for (var selection : selections) {
+            int taken = PositionAvailabilityService.toIntUnits(selection.getSelectedQuantity());
+            selection.setSelectedQuantity(BigDecimal.valueOf((long) taken * shareCount / units));
+            selectionRepository.save(selection);
+        }
+    }
+
+    private static boolean isSplit(PositionEntity entity) {
+        return entity.getSplitCount() != null && entity.getSplitCount() > 1;
     }
 
     @Override

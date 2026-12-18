@@ -1,5 +1,6 @@
 package skinemsya.vse.ru.app;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -1003,6 +1004,316 @@ class SelectionFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].remainingQuantity").value(4))
                 .andExpect(jsonPath("$[0].soldOut").value(false));
+    }
+
+    @Test
+    void shouldSplitMultiUnitPositionWhilePreparingEvent() throws Exception {
+        var payerToken = authenticate(mockMvc, 500_161L, "Payer", "payer516");
+        var payerId = fetchUserId(mockMvc, payerToken);
+        mockMvc.perform(put("/api/v1/users/me/profile")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentDetails\":\"Card 4242\"}"))
+                .andExpect(status().isOk());
+        long groupId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/standalone")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Bar\"}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        var debtorToken = authenticate(mockMvc, 500_162L, "Debtor", "debtor516");
+        var debtorId = fetchUserId(mockMvc, debtorToken);
+        mockMvc.perform(post("/api/v1/groups/" + groupId + "/members")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"telegramUsername\":\"debtor516\"}"))
+                .andExpect(status().isCreated());
+        long eventId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/" + groupId + "/events")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"payerId\":" + payerId
+                                        + ",\"expectedParticipantCount\":14}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/join").header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isOk());
+        long positionId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/events/" + eventId + "/positions")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"quantity\":2,\"totalPriceKopecks\":500000}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+
+        mockMvc.perform(post("/api/v1/positions/" + positionId + "/split")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shareCount\":10}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.quantity").value(2))
+                .andExpect(jsonPath("$.splitCount").value(10));
+
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/send-to-distribution")
+                        .header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/events/" + eventId + "/selections")
+                        .header("Authorization", "Bearer " + debtorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"selections\":[{\"positionId\":" + positionId + ",\"quantity\":1}]}"))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/complete-selection")
+                        .header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/debts").header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].debtorId").value((int) debtorId))
+                .andExpect(jsonPath("$[0].amountKopecks").value(50000));
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/positions").header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].splitCount").value(10))
+                .andExpect(jsonPath("$[0].remainingQuantity").value(9));
+    }
+
+    @Test
+    void shouldConvertTakenUnitsToSharesWhenSplittingDuringSelection() throws Exception {
+        var payerToken = authenticate(mockMvc, 500_171L, "Payer", "payer517");
+        var payerId = fetchUserId(mockMvc, payerToken);
+        mockMvc.perform(put("/api/v1/users/me/profile")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentDetails\":\"Card 4242\"}"))
+                .andExpect(status().isOk());
+        long groupId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/standalone")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Bar\"}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        var debtorToken = authenticate(mockMvc, 500_172L, "Debtor", "debtor517");
+        mockMvc.perform(post("/api/v1/groups/" + groupId + "/members")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"telegramUsername\":\"debtor517\"}"))
+                .andExpect(status().isCreated());
+        long eventId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/" + groupId + "/events")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"payerId\":" + payerId
+                                        + ",\"expectedParticipantCount\":6}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/join").header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isOk());
+        long positionId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/events/" + eventId + "/positions")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"quantity\":2,\"totalPriceKopecks\":100000}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/send-to-distribution")
+                        .header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/events/" + eventId + "/selections")
+                        .header("Authorization", "Bearer " + debtorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"selections\":[{\"positionId\":" + positionId + ",\"quantity\":1}]}"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/v1/positions/" + positionId + "/split")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shareCount\":3}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/positions/" + positionId + "/split")
+                        .header("Authorization", "Bearer " + debtorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shareCount\":4}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.splitCount").value(4))
+                .andExpect(jsonPath("$.mySelectedQuantity").value(2));
+
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/complete-selection")
+                        .header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/debts").header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].amountKopecks").value(50000));
+    }
+
+    @Test
+    void shouldKeepSingleDishSelectionAsOneShareWhenSplitting() throws Exception {
+        var payerToken = authenticate(mockMvc, 500_181L, "Payer", "payer518");
+        var payerId = fetchUserId(mockMvc, payerToken);
+        mockMvc.perform(put("/api/v1/users/me/profile")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentDetails\":\"Card 4242\"}"))
+                .andExpect(status().isOk());
+        long groupId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/standalone")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Bar\"}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        var debtorToken = authenticate(mockMvc, 500_182L, "Debtor", "debtor518");
+        mockMvc.perform(post("/api/v1/groups/" + groupId + "/members")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"telegramUsername\":\"debtor518\"}"))
+                .andExpect(status().isCreated());
+        long eventId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/" + groupId + "/events")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"payerId\":" + payerId
+                                        + ",\"expectedParticipantCount\":4}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/join").header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isOk());
+        long positionId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/events/" + eventId + "/positions")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"quantity\":1,\"totalPriceKopecks\":100000}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/send-to-distribution")
+                        .header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/events/" + eventId + "/selections")
+                        .header("Authorization", "Bearer " + debtorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"selections\":[{\"positionId\":" + positionId + ",\"quantity\":1}]}"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/v1/positions/" + positionId + "/split")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shareCount\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.splitCount").value(2))
+                .andExpect(jsonPath("$.mySelectedQuantity").value(0))
+                .andExpect(jsonPath("$.remainingQuantity").value(1));
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/positions")
+                        .header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].mySelectedQuantity").value(1))
+                .andExpect(jsonPath("$[0].remainingQuantity").value(2));
+    }
+
+    @Test
+    void shouldKeepSplitAfterRevertAndAllowUnsplitWhilePreparing() throws Exception {
+        var payerToken = authenticate(mockMvc, 500_191L, "Payer", "payer519");
+        var payerId = fetchUserId(mockMvc, payerToken);
+        mockMvc.perform(put("/api/v1/users/me/profile")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentDetails\":\"Card 4242\"}"))
+                .andExpect(status().isOk());
+        long groupId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/standalone")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Bar\"}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        var debtorToken = authenticate(mockMvc, 500_192L, "Debtor", "debtor519");
+        mockMvc.perform(post("/api/v1/groups/" + groupId + "/members")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"telegramUsername\":\"debtor519\"}"))
+                .andExpect(status().isCreated());
+        long eventId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/groups/" + groupId + "/events")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"payerId\":" + payerId
+                                        + ",\"expectedParticipantCount\":14}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/join").header("Authorization", "Bearer " + debtorToken))
+                .andExpect(status().isOk());
+        long positionId = Long.parseLong(readJsonNumberField(
+                mockMvc.perform(post("/api/v1/events/" + eventId + "/positions")
+                                .header("Authorization", "Bearer " + payerToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"Wings\",\"quantity\":2,\"totalPriceKopecks\":500000}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "id"));
+
+        mockMvc.perform(post("/api/v1/positions/" + positionId + "/split")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shareCount\":10}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.splitCount").value(10));
+        mockMvc.perform(post("/api/v1/positions/" + positionId + "/unsplit")
+                        .header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.splitCount").value(nullValue()));
+        mockMvc.perform(post("/api/v1/positions/" + positionId + "/split")
+                        .header("Authorization", "Bearer " + payerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shareCount\":10}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/send-to-distribution")
+                        .header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/events/" + eventId + "/revert-to-draft")
+                        .header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/positions").header("Authorization", "Bearer " + payerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].quantity").value(2))
+                .andExpect(jsonPath("$[0].splitCount").value(10));
     }
 
     @Test

@@ -22,5 +22,7 @@ public interface PositionService {
 
     Position split(long positionId, long userId, int shareCount);
 
+    Position unsplit(long positionId, long userId);
+
     long countByEvent(long eventId);
 }

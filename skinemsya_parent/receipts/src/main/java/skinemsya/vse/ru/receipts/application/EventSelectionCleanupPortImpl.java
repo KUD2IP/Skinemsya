@@ -42,11 +42,5 @@ public class EventSelectionCleanupPortImpl implements EventSelectionCleanupPort 
             return;
         }
         selectionRepository.deleteByPositionIdIn(positionIds);
-        for (var position : positionRepository.findByEventIdOrderByCreatedAtAsc(eventId)) {
-            if (position.getSplitCount() != null) {
-                position.setSplitCount(null);
-                positionRepository.save(position);
-            }
-        }
     }
 }

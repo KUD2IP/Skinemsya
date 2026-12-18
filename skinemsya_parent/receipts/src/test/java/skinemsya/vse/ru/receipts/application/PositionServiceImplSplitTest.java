@@ -2,6 +2,8 @@ package skinemsya.vse.ru.receipts.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -122,6 +124,97 @@ class PositionServiceImplSplitTest {
         when(eventAccessPort.isSelectionCompleted(1L, 4L)).thenReturn(false);
 
         assertThatThrownBy(() -> service.split(10L, 7L, 2)).isInstanceOf(PositionCannotBeSplitException.class);
+    }
+
+    @Test
+    void splitsMultiUnitSharedPositionWhilePreparing() {
+        var entity = wings();
+        entity.setQuantity(BigDecimal.valueOf(2));
+        entity.setShared(true);
+        when(positionRepository.findById(10L)).thenReturn(Optional.of(entity));
+        when(eventAccessPort.getStatus(1L)).thenReturn(EventStatus.DRAFT);
+        when(eventAccessPort.getExpectedParticipantCount(1L)).thenReturn(14);
+        when(selectionRepository.findByPositionId(10L)).thenReturn(List.of());
+        when(positionRepository.save(entity)).thenReturn(entity);
+
+        var position = service.split(10L, 7L, 10);
+
+        assertThat(position.splitCount()).isEqualTo(10);
+        assertThat(position.shared()).isFalse();
+        assertThat(position.quantity()).isEqualByComparingTo(BigDecimal.valueOf(2));
+        verify(sharedTargetRepository).deleteByPositionId(10L);
+    }
+
+    @Test
+    void keepsSingleUnitSelectionAsOneShare() {
+        var entity = wings();
+        var selection = new PositionSelectionEntity();
+        selection.setPositionId(10L);
+        selection.setUserId(3L);
+        selection.setSelectedQuantity(BigDecimal.ONE);
+        when(positionRepository.findById(10L)).thenReturn(Optional.of(entity));
+        when(eventAccessPort.getStatus(1L)).thenReturn(EventStatus.DISTRIBUTION);
+        when(eventAccessPort.getExpectedParticipantCount(1L)).thenReturn(10);
+        when(selectionRepository.findByPositionId(10L)).thenReturn(List.of(selection));
+        when(positionRepository.save(entity)).thenReturn(entity);
+
+        var position = service.split(10L, 7L, 5);
+
+        assertThat(position.splitCount()).isEqualTo(5);
+        assertThat(selection.getSelectedQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+        verify(selectionRepository, never()).save(selection);
+    }
+
+    @Test
+    void convertsTakenUnitsToShares() {
+        var entity = wings();
+        entity.setQuantity(BigDecimal.valueOf(2));
+        var selection = new PositionSelectionEntity();
+        selection.setPositionId(10L);
+        selection.setUserId(3L);
+        selection.setSelectedQuantity(BigDecimal.ONE);
+        when(positionRepository.findById(10L)).thenReturn(Optional.of(entity));
+        when(eventAccessPort.getStatus(1L)).thenReturn(EventStatus.DISTRIBUTION);
+        when(eventAccessPort.getExpectedParticipantCount(1L)).thenReturn(14);
+        when(selectionRepository.findByPositionId(10L)).thenReturn(List.of(selection));
+        when(positionRepository.save(entity)).thenReturn(entity);
+
+        service.split(10L, 7L, 10);
+
+        assertThat(selection.getSelectedQuantity()).isEqualByComparingTo(BigDecimal.valueOf(5));
+        verify(selectionRepository).save(selection);
+    }
+
+    @Test
+    void rejectsShareCountThatDoesNotFitTakenUnits() {
+        var entity = wings();
+        entity.setQuantity(BigDecimal.valueOf(2));
+        var selection = new PositionSelectionEntity();
+        selection.setPositionId(10L);
+        selection.setUserId(3L);
+        selection.setSelectedQuantity(BigDecimal.ONE);
+        when(positionRepository.findById(10L)).thenReturn(Optional.of(entity));
+        when(eventAccessPort.getStatus(1L)).thenReturn(EventStatus.DISTRIBUTION);
+        when(eventAccessPort.getExpectedParticipantCount(1L)).thenReturn(14);
+        when(selectionRepository.findByPositionId(10L)).thenReturn(List.of(selection));
+
+        assertThatThrownBy(() -> service.split(10L, 7L, 3)).isInstanceOf(PositionCannotBeSplitException.class);
+        assertThat(selection.getSelectedQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+    }
+
+    @Test
+    void rejectsUnsplitAfterSharesWereTaken() {
+        var entity = wings();
+        entity.setSplitCount(4);
+        var selection = new PositionSelectionEntity();
+        selection.setPositionId(10L);
+        selection.setUserId(3L);
+        selection.setSelectedQuantity(BigDecimal.ONE);
+        when(positionRepository.findById(10L)).thenReturn(Optional.of(entity));
+        when(eventAccessPort.getStatus(1L)).thenReturn(EventStatus.DISTRIBUTION);
+        when(selectionRepository.findByPositionId(10L)).thenReturn(List.of(selection));
+
+        assertThatThrownBy(() -> service.unsplit(10L, 7L)).isInstanceOf(PositionCannotBeSplitException.class);
     }
 
     private static PositionEntity wings() {
