@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261218-001-manual-position-payers" author="skinemsya">
+        <addColumn tableName="positions">
+            <column name="paid_by_user_id" type="BIGINT">
+                <constraints foreignKeyName="fk_positions_paid_by" references="users(id)"/>
+            </column>
+        </addColumn>
+        <createIndex tableName="positions" indexName="idx_positions_paid_by_user_id">
+            <column name="paid_by_user_id"/>
+        </createIndex>
+    </changeSet>
+
+</databaseChangeLog>

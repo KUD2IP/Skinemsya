@@ -41,6 +41,9 @@ class LiquibaseMigrationTest {
         assertThat(countChangeset("20250616-002")).isEqualTo(1);
         assertThat(countChangeset("20250628-001")).isEqualTo(1);
         assertThat(countChangeset("20250628-002")).isEqualTo(1);
+        assertThat(countChangeset("20261218-001-manual-position-payers")).isEqualTo(1);
+        assertThat(countChangeset("20261218-002-immutable-direct-debts")).isEqualTo(1);
+        assertThat(countChangeset("20261218-003-position-split-count")).isEqualTo(1);
     }
 
     private Integer countChangeset(String id) {
