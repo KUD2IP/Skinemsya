@@ -54,7 +54,7 @@
 - `PositionService.select(positionId, userId)` → `PositionSelection`
 - `PositionService.sendToDistribution(eventId)` → void
 - REST: `POST /api/v1/events/{eventId}/positions`, `GET /api/v1/events/{eventId}/positions` (`mySelectedQuantity`, `selectedBy`), `POST /api/v1/events/{eventId}/receipts`, `PUT /api/v1/events/{eventId}/selections`, `POST /api/v1/events/{eventId}/complete-selection`
-- `POST /api/v1/events/{eventId}/reopen-selection` оставлен для совместимости API, но всегда возвращает конфликт: подтверждённый выбор и сумма неизменны.
+- `POST /api/v1/events/{eventId}/reopen-selection` снимает подтверждение выбора участника и удаляет только его долги, чтобы он мог выбрать позиции заново.
 
 ## Position Model
 

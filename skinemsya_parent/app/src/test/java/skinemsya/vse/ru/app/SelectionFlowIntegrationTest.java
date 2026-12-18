@@ -129,7 +129,7 @@ class SelectionFlowIntegrationTest {
     }
 
     @Test
-    void shouldRejectReopenAfterDebtorConfirmed() throws Exception {
+    void shouldAllowReopenAfterDebtorConfirmed() throws Exception {
         var context = prepareDistributedEvent(500_021L, 500_022L, "payer502", "debtor502");
 
         mockMvc.perform(put("/api/v1/events/" + context.eventId() + "/selections")
@@ -170,7 +170,12 @@ class SelectionFlowIntegrationTest {
 
         mockMvc.perform(post("/api/v1/events/" + context.eventId() + "/reopen-selection")
                         .header("Authorization", "Bearer " + context.debtorToken()))
-                .andExpect(status().isConflict());
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/v1/events/" + context.eventId() + "/debts")
+                        .header("Authorization", "Bearer " + context.debtorToken()))
+                .andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$[?(@.debtorId==" + context.debtorId() + ")]").isEmpty());
     }
 
     @Test
@@ -1646,7 +1651,7 @@ class SelectionFlowIntegrationTest {
 
         mockMvc.perform(post("/api/v1/events/" + eventId + "/reopen-selection")
                         .header("Authorization", "Bearer " + firstDebtorToken))
-                .andExpect(status().isConflict());
+                .andExpect(status().isNoContent());
     }
 
     private PreparedSelectionContext prepareDistributedEvent(

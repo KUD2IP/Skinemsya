@@ -5,7 +5,7 @@ import skinemsya.vse.ru.common.domain.ErrorCode;
 public class SelectionCannotBeReopenedException extends ReceiptsDomainException {
 
     public SelectionCannotBeReopenedException() {
-        super("Нельзя изменить выбор: перевод уже начат");
+        super("Нельзя изменить выбор в текущем статусе сбора");
     }
 
     @Override

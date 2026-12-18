@@ -8,5 +8,11 @@ public interface EventDebtCleanupPort {
 
     void deleteUnpaidDebt(long eventId, long userId);
 
+    void deleteDebtsForParticipant(long eventId, long userId);
+
+    boolean hasDebtAsCreditor(long eventId, long userId);
+
+    boolean hasPaidDebtAsDebtor(long eventId, long userId);
+
     boolean userHasUnconfirmedTransfer(long userId, Collection<Long> eventIds);
 }

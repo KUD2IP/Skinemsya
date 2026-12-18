@@ -38,6 +38,9 @@ class DebtServiceImplCompositeTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private DebtPaymentCleanupPort debtPaymentCleanupPort;
+
     @InjectMocks
     private DebtServiceImpl debtService;
 
@@ -69,7 +72,6 @@ class DebtServiceImplCompositeTest {
     @Test
     void chargesSplitShareFromOwnSelectionWithoutWaitingForOthers() {
         givenCompositeEvent(5, 5);
-        when(eventAccessPort.isCoveredByReserve(10L, 4L)).thenReturn(false);
         when(receiptDataPort.getPositions(10L))
                 .thenReturn(List.of(new ReceiptDataPort.PositionData(1L, 100_000L, false, BigDecimal.ONE, 1L, 5)));
         when(receiptDataPort.getSelections(10L)).thenReturn(List.of(selection(1L, 4L, 1)));
@@ -83,7 +85,7 @@ class DebtServiceImplCompositeTest {
                 .containsExactly(tuple(4L, 1L, 20_000L));
     }
 
-    void reservePayerCoversUnjoinedShares() {
+    void organizerPaysOnlyOwnSharedShare() {
         givenCompositeEvent(4, 2);
         when(receiptDataPort.getPositions(10L)).thenReturn(List.of(sharedPosition(1L, 400_000L, 2L)));
 
@@ -91,20 +93,19 @@ class DebtServiceImplCompositeTest {
 
         assertThat(capturedDebts())
                 .extracting(DebtEntity::getCreditorId, DebtEntity::getAmountKopecks)
-                .containsExactly(tuple(2L, 300_000L));
+                .containsExactly(tuple(2L, 100_000L));
     }
 
     @Test
-    void lateParticipantRepaysReserveWithoutChangingEarlierDebt() {
+    void lateParticipantPaysActualSharedPayer() {
         givenCompositeEvent(4, 4);
-        when(eventAccessPort.isCoveredByReserve(10L, 3L)).thenReturn(true);
         when(receiptDataPort.getPositions(10L)).thenReturn(List.of(sharedPosition(1L, 400_000L, 2L)));
 
         debtService.upsertDebtForParticipant(10L, 3L);
 
         assertThat(capturedDebts())
                 .extracting(DebtEntity::getCreditorId, DebtEntity::getAmountKopecks)
-                .containsExactly(tuple(1L, 100_000L));
+                .containsExactly(tuple(2L, 100_000L));
     }
 
     @Test
@@ -141,9 +142,7 @@ class DebtServiceImplCompositeTest {
     private void givenCompositeEvent(int expectedCount, long joinedCount) {
         when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.DISTRIBUTION);
         when(eventAccessPort.getPayerId(10L)).thenReturn(1L);
-        when(eventAccessPort.isComposite(10L)).thenReturn(true);
         when(eventAccessPort.getExpectedParticipantCount(10L)).thenReturn(expectedCount);
-        when(eventAccessPort.countParticipants(10L)).thenReturn(joinedCount);
     }
 
     private void givenBowlingPositions() {

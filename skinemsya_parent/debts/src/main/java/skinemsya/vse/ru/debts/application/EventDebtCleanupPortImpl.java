@@ -12,9 +12,11 @@ import skinemsya.vse.ru.events.application.EventDebtCleanupPort;
 public class EventDebtCleanupPortImpl implements EventDebtCleanupPort {
 
     private final DebtRepository debtRepository;
+    private final DebtPaymentCleanupPort debtPaymentCleanupPort;
 
-    public EventDebtCleanupPortImpl(DebtRepository debtRepository) {
+    public EventDebtCleanupPortImpl(DebtRepository debtRepository, DebtPaymentCleanupPort debtPaymentCleanupPort) {
         this.debtRepository = debtRepository;
+        this.debtPaymentCleanupPort = debtPaymentCleanupPort;
     }
 
     @Override
@@ -25,6 +27,28 @@ public class EventDebtCleanupPortImpl implements EventDebtCleanupPort {
     @Override
     public void deleteUnpaidDebt(long eventId, long userId) {
         debtRepository.deleteByEventIdAndDebtorIdAndStatus(eventId, userId, DebtStatus.UNPAID);
+    }
+
+    @Override
+    public void deleteDebtsForParticipant(long eventId, long userId) {
+        var debts = debtRepository.findByEventIdAndDebtorId(eventId, userId);
+        if (debts.isEmpty()) {
+            return;
+        }
+        debtPaymentCleanupPort.deleteByDebtIds(
+                debts.stream().map(debt -> debt.getId()).toList());
+        debtRepository.deleteAll(debts);
+    }
+
+    @Override
+    public boolean hasDebtAsCreditor(long eventId, long userId) {
+        return debtRepository.findByEventId(eventId).stream().anyMatch(debt -> debt.getCreditorId() == userId);
+    }
+
+    @Override
+    public boolean hasPaidDebtAsDebtor(long eventId, long userId) {
+        return debtRepository.findByEventIdAndDebtorId(eventId, userId).stream()
+                .anyMatch(debt -> debt.getStatus() == DebtStatus.PAID);
     }
 
     @Override

@@ -2,7 +2,9 @@ package skinemsya.vse.ru.receipts.application;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import skinemsya.vse.ru.events.application.EventAccessPort;
@@ -100,8 +102,9 @@ public class PositionServiceImpl implements PositionService {
     @Transactional(readOnly = true)
     public List<Position> listByEvent(long eventId, long userId) {
         eventAccessPort.requireParticipant(eventId, userId);
+        var paidByReceipt = receiptPayers(eventId);
         return positionRepository.findByEventIdOrderByCreatedAtAsc(eventId).stream()
-                .map(this::toDomain)
+                .map(position -> toDomain(position, paidByReceipt))
                 .toList();
     }
 
@@ -252,6 +255,13 @@ public class PositionServiceImpl implements PositionService {
     }
 
     Position toDomain(PositionEntity entity) {
+        return toDomain(entity, receiptPayers(entity.getEventId()));
+    }
+
+    private Position toDomain(PositionEntity entity, Map<Long, Long> paidByReceipt) {
+        Long paidBy = entity.getReceiptId() == null
+                ? entity.getPaidByUserId()
+                : paidByReceipt.getOrDefault(entity.getReceiptId(), entity.getPaidByUserId());
         return new Position(
                 entity.getId(),
                 entity.getEventId(),
@@ -265,8 +275,18 @@ public class PositionServiceImpl implements PositionService {
                 entity.isLowConfidence(),
                 entity.isLinesMerged(),
                 entity.getSource(),
-                entity.getPaidByUserId(),
+                paidBy,
                 entity.getCreatedAt());
+    }
+
+    private Map<Long, Long> receiptPayers(long eventId) {
+        var paidByReceipt = new HashMap<Long, Long>();
+        for (var receipt : receiptRepository.findByEventIdOrderByCreatedAtDesc(eventId)) {
+            if (receipt.getPaidByUserId() != null) {
+                paidByReceipt.put(receipt.getId(), receipt.getPaidByUserId());
+            }
+        }
+        return paidByReceipt;
     }
 
     PositionEntity getPosition(long positionId) {

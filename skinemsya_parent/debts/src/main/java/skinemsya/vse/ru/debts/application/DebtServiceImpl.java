@@ -28,16 +28,19 @@ public class DebtServiceImpl implements DebtService {
     private final ReceiptDataPort receiptDataPort;
     private final EventAccessPort eventAccessPort;
     private final ApplicationEventPublisher eventPublisher;
+    private final DebtPaymentCleanupPort debtPaymentCleanupPort;
 
     public DebtServiceImpl(
             DebtRepository debtRepository,
             ReceiptDataPort receiptDataPort,
             EventAccessPort eventAccessPort,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            DebtPaymentCleanupPort debtPaymentCleanupPort) {
         this.debtRepository = debtRepository;
         this.receiptDataPort = receiptDataPort;
         this.eventAccessPort = eventAccessPort;
         this.eventPublisher = eventPublisher;
+        this.debtPaymentCleanupPort = debtPaymentCleanupPort;
     }
 
     @Override
@@ -87,6 +90,17 @@ public class DebtServiceImpl implements DebtService {
         for (long userId : eventAccessPort.getSelectionCompletedParticipantUserIds(eventId)) {
             upsertDebtForParticipant(eventId, userId);
         }
+    }
+
+    @Override
+    public void deleteDebtsForParticipant(long eventId, long userId) {
+        var debts = debtRepository.findByEventIdAndDebtorId(eventId, userId);
+        if (debts.isEmpty()) {
+            return;
+        }
+        debtPaymentCleanupPort.deleteByDebtIds(
+                debts.stream().map(debt -> debt.getId()).toList());
+        debtRepository.deleteAll(debts);
     }
 
     @Override
@@ -141,10 +155,7 @@ public class DebtServiceImpl implements DebtService {
 
     private Map<Long, Long> directTransfersForParticipant(long eventId, long userId) {
         long reservePayerId = eventAccessPort.getPayerId(eventId);
-        boolean composite = eventAccessPort.isComposite(eventId);
-        boolean coveredByReserve = eventAccessPort.isCoveredByReserve(eventId, userId);
         int expectedCount = eventAccessPort.getExpectedParticipantCount(eventId);
-        int unjoinedCount = Math.max(0, expectedCount - (int) eventAccessPort.countParticipants(eventId));
 
         var selections = receiptDataPort.getSelections(eventId).stream()
                 .filter(selection -> selection.userId() == userId)
@@ -153,7 +164,7 @@ public class DebtServiceImpl implements DebtService {
         Map<Long, Long> transfers = new HashMap<>();
 
         for (var position : receiptDataPort.getPositions(eventId)) {
-            long creditorId = composite && position.paidByUserId() != null ? position.paidByUserId() : reservePayerId;
+            long creditorId = position.paidByUserId() != null ? position.paidByUserId() : reservePayerId;
             long share;
             if (position.shared()) {
                 var targets = sharedTargets.stream()
@@ -166,11 +177,6 @@ public class DebtServiceImpl implements DebtService {
                     share = divideRoundedDown(position.totalPriceKopecks(), targets.size());
                 } else {
                     share = divideRoundedDown(position.totalPriceKopecks(), expectedCount);
-                    if (coveredByReserve) {
-                        creditorId = reservePayerId;
-                    } else if (userId == reservePayerId) {
-                        share = Math.multiplyExact(share, 1L + unjoinedCount);
-                    }
                 }
             } else {
                 share = selectedAmount(position, selections);
@@ -218,7 +224,11 @@ public class DebtServiceImpl implements DebtService {
         if (quantity == null) {
             return 0;
         }
-        return quantity.setScale(0, RoundingMode.DOWN).intValue();
+        int units = quantity.setScale(0, RoundingMode.DOWN).intValue();
+        if (units <= 0 && quantity.compareTo(BigDecimal.ZERO) > 0) {
+            return 1;
+        }
+        return units;
     }
 
     private void requireDistribution(long eventId) {

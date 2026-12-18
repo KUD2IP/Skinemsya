@@ -57,25 +57,24 @@ class SelectionServiceImplTest {
     @Test
     void shouldReopenSelectionWhenDebtsAreUnpaid() {
         when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.CALCULATED);
-        when(debtService.findByEvent(10L)).thenReturn(List.of(unpaidDebt(10L, 2L)));
 
         selectionService.reopenSelection(10L, 2L);
 
         verify(eventAccessPort).requireParticipant(10L, 2L);
         verify(eventAccessPort).clearSelectionCompleted(10L, 2L);
-        verify(debtService).recalculateUnpaidDebts(10L);
+        verify(debtService).deleteDebtsForParticipant(10L, 2L);
+        verify(eventAccessPort).revertCalculatedToDistribution(10L);
     }
 
     @Test
-    void shouldRejectReopenWhenPaymentAlreadyStarted() {
+    void shouldReopenSelectionAfterPaymentStarted() {
         when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.CALCULATED);
-        when(debtService.findByEvent(10L)).thenReturn(List.of(debt(10L, 2L, DebtStatus.PENDING_CONFIRMATION)));
 
-        assertThatThrownBy(() -> selectionService.reopenSelection(10L, 2L))
-                .isInstanceOf(SelectionCannotBeReopenedException.class);
+        selectionService.reopenSelection(10L, 2L);
 
-        verify(eventAccessPort, never()).clearSelectionCompleted(10L, 2L);
-        verify(debtService, never()).recalculateUnpaidDebts(10L);
+        verify(eventAccessPort).clearSelectionCompleted(10L, 2L);
+        verify(debtService).deleteDebtsForParticipant(10L, 2L);
+        verify(eventAccessPort).revertCalculatedToDistribution(10L);
     }
 
     @Test

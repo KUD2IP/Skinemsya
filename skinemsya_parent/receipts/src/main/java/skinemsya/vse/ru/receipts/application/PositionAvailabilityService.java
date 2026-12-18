@@ -74,7 +74,11 @@ public class PositionAvailabilityService {
         if (quantity == null) {
             return 0;
         }
-        return quantity.setScale(0, RoundingMode.DOWN).intValue();
+        int units = quantity.setScale(0, RoundingMode.DOWN).intValue();
+        if (units <= 0 && quantity.compareTo(BigDecimal.ZERO) > 0) {
+            return 1;
+        }
+        return units;
     }
 
     public record Selector(long userId, int quantity) {}

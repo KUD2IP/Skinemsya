@@ -12,6 +12,8 @@ public interface DebtService {
 
     void recalculateUnpaidDebts(long eventId);
 
+    void deleteDebtsForParticipant(long eventId, long userId);
+
     List<Debt> findByEvent(long eventId);
 
     DebtSummary getSummary(long userId);

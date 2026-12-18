@@ -237,10 +237,12 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
     @Override
     public Event removeParticipant(long eventId, long requesterId, long targetUserId) {
         var entity = getActiveEvent(eventId);
-        try {
-            groupAccessService.requireOwner(entity.getGroupId(), requesterId);
-        } catch (GroupMemberAccessRequiredException | GroupOwnerAccessRequiredException ex) {
-            throw new EventCannotRemoveParticipantException();
+        if (!entity.getCreatedBy().equals(requesterId)) {
+            try {
+                groupAccessService.requireOwner(entity.getGroupId(), requesterId);
+            } catch (GroupMemberAccessRequiredException | GroupOwnerAccessRequiredException ex) {
+                throw new EventCannotRemoveParticipantException();
+            }
         }
         requireParticipant(eventId, targetUserId);
         if (entity.getPayerId() == targetUserId || entity.getCreatedBy() == targetUserId) {
@@ -249,11 +251,14 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         if (entity.getStatus() == EventStatus.COMPLETED) {
             throw new EventCannotRemoveParticipantException();
         }
-        if (eventDebtLockPort.hasAnyDebts(eventId)) {
+        if (eventDebtCleanupPort.hasDebtAsCreditor(eventId, targetUserId)
+                || eventDebtCleanupPort.hasPaidDebtAsDebtor(eventId, targetUserId)) {
             throw new EventCannotRemoveParticipantException();
         }
+        eventDebtCleanupPort.deleteDebtsForParticipant(eventId, targetUserId);
         removeParticipantRecord(eventId, targetUserId, entity.getGroupId());
-        return eventMapper.toDomain(entity);
+        reopenDistributionIfUnclaimedUnits(entity);
+        return eventMapper.toDomain(getActiveEvent(eventId));
     }
 
     @Override
