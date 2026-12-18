@@ -38,6 +38,9 @@ public class PositionEntity {
     @Column(name = "is_shared", nullable = false)
     private boolean shared;
 
+    @Column(name = "split_count")
+    private Integer splitCount;
+
     @Column(name = "is_tips", nullable = false)
     private boolean tips;
 
@@ -50,6 +53,9 @@ public class PositionEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "source", nullable = false, length = 20)
     private PositionSource source;
+
+    @Column(name = "paid_by_user_id")
+    private Long paidByUserId;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -110,6 +116,14 @@ public class PositionEntity {
         this.shared = shared;
     }
 
+    public Integer getSplitCount() {
+        return splitCount;
+    }
+
+    public void setSplitCount(Integer splitCount) {
+        this.splitCount = splitCount;
+    }
+
     public boolean isTips() {
         return tips;
     }
@@ -140,6 +154,14 @@ public class PositionEntity {
 
     public void setSource(PositionSource source) {
         this.source = source;
+    }
+
+    public Long getPaidByUserId() {
+        return paidByUserId;
+    }
+
+    public void setPaidByUserId(Long paidByUserId) {
+        this.paidByUserId = paidByUserId;
     }
 
     public Instant getCreatedAt() {

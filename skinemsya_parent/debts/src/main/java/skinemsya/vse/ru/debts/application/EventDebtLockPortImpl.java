@@ -23,4 +23,9 @@ public class EventDebtLockPortImpl implements EventDebtLockPort {
     public boolean hasLockedDebts(long eventId) {
         return debtRepository.existsByEventIdAndStatusIn(eventId, LOCKED);
     }
+
+    @Override
+    public boolean hasAnyDebts(long eventId) {
+        return debtRepository.existsByEventId(eventId);
+    }
 }

@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import skinemsya.vse.ru.events.application.DistributionReadinessPort;
 import skinemsya.vse.ru.events.domain.exception.NoPositionsException;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
+import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionSelectionRepository;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.ReceiptRepository;
 
 @Service
@@ -16,10 +17,15 @@ public class DistributionReadinessPortImpl implements DistributionReadinessPort 
 
     private final PositionRepository positionRepository;
     private final ReceiptRepository receiptRepository;
+    private final PositionSelectionRepository selectionRepository;
 
-    public DistributionReadinessPortImpl(PositionRepository positionRepository, ReceiptRepository receiptRepository) {
+    public DistributionReadinessPortImpl(
+            PositionRepository positionRepository,
+            ReceiptRepository receiptRepository,
+            PositionSelectionRepository selectionRepository) {
         this.positionRepository = positionRepository;
         this.receiptRepository = receiptRepository;
+        this.selectionRepository = selectionRepository;
     }
 
     @Override
@@ -52,7 +58,7 @@ public class DistributionReadinessPortImpl implements DistributionReadinessPort 
         var creditors = new LinkedHashSet<Long>();
         for (var position : positions) {
             if (position.getReceiptId() == null) {
-                creditors.add(eventPayerId);
+                creditors.add(position.getPaidByUserId() != null ? position.getPaidByUserId() : eventPayerId);
                 continue;
             }
             Long payerId = paidByReceipt.get(position.getReceiptId());
@@ -62,5 +68,22 @@ public class DistributionReadinessPortImpl implements DistributionReadinessPort 
             return List.of(eventPayerId);
         }
         return List.copyOf(creditors);
+    }
+
+    @Override
+    public boolean hasUnclaimedSelectableUnits(long eventId) {
+        for (var position : positionRepository.findByEventIdOrderByCreatedAtAsc(eventId)) {
+            if (position.isShared()) {
+                continue;
+            }
+            int claimed = 0;
+            for (var selection : selectionRepository.findByPositionId(position.getId())) {
+                claimed += PositionAvailabilityService.toIntUnits(selection.getSelectedQuantity());
+            }
+            if (claimed < PositionAvailabilityService.claimUnits(position)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

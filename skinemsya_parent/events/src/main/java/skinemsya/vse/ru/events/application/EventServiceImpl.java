@@ -165,7 +165,8 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         var entity = getActiveEvent(eventId);
         groupAccessService.requireMember(entity.getGroupId(), userId);
         if (eventParticipantRepository.existsByEventIdAndUserId(eventId, userId)) {
-            return eventMapper.toDomain(entity);
+            reopenDistributionIfUnclaimedUnits(entity);
+            return eventMapper.toDomain(getActiveEvent(eventId));
         }
         if (entity.getStatus() == EventStatus.COMPLETED) {
             throw new EventCannotJoinException();
@@ -173,9 +174,21 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         if (eventParticipantRepository.countByEventId(eventId) >= entity.getExpectedParticipantCount()) {
             throw new EventFullException();
         }
-        addParticipant(eventId, userId);
+        addParticipant(eventId, userId, isSelectionCompletedForUpdate(eventId, entity.getPayerId()));
         eventPublisher.publishEvent(new EventParticipantsChanged(eventId, entity.getGroupId()));
-        return eventMapper.toDomain(entity);
+        reopenDistributionIfUnclaimedUnits(entity);
+        return eventMapper.toDomain(getActiveEvent(eventId));
+    }
+
+    private void reopenDistributionIfUnclaimedUnits(EventEntity entity) {
+        if (entity.getStatus() != EventStatus.CALCULATED) {
+            return;
+        }
+        if (!distributionReadinessPort.hasUnclaimedSelectableUnits(entity.getId())) {
+            return;
+        }
+        revertCalculatedToDistribution(entity.getId());
+        entity.setStatus(EventStatus.DISTRIBUTION);
     }
 
     @Override
@@ -188,9 +201,8 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         if (entity.getStatus() == EventStatus.COMPLETED) {
             throw new EventCannotLeaveException();
         }
-        if (eventDebtCleanupPort.userHasUnconfirmedTransfer(userId, List.of(eventId))) {
-            throw new EventCannotLeaveException(
-                    "Нельзя выйти: вы уже отметили перевод, а плательщик его ещё не подтвердил");
+        if (eventDebtLockPort.hasAnyDebts(eventId)) {
+            throw new EventCannotLeaveException("Нельзя выйти после начала расчётов");
         }
         removeParticipantRecord(eventId, userId, entity.getGroupId());
         return eventMapper.toDomain(entity);
@@ -208,7 +220,7 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         if (entity.getStatus() != EventStatus.DISTRIBUTION && entity.getStatus() != EventStatus.CALCULATED) {
             throw new EventCannotRevertToDraftException();
         }
-        if (eventDebtLockPort.hasLockedDebts(eventId)) {
+        if (eventDebtLockPort.hasAnyDebts(eventId)) {
             throw new EventCannotRevertToDraftException();
         }
 
@@ -237,7 +249,7 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         if (entity.getStatus() == EventStatus.COMPLETED) {
             throw new EventCannotRemoveParticipantException();
         }
-        if (eventDebtLockPort.hasLockedDebts(eventId)) {
+        if (eventDebtLockPort.hasAnyDebts(eventId)) {
             throw new EventCannotRemoveParticipantException();
         }
         removeParticipantRecord(eventId, targetUserId, entity.getGroupId());
@@ -251,10 +263,7 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
         if (entity.getPayerId() != requesterId && entity.getCreatedBy() != requesterId) {
             throw new EventCannotChangeCapacityException();
         }
-        if (entity.getStatus() == EventStatus.COMPLETED) {
-            throw new EventCannotChangeCapacityException();
-        }
-        if (entity.getStatus() != EventStatus.DRAFT && eventDebtLockPort.hasLockedDebts(eventId)) {
+        if (entity.getStatus() != EventStatus.DRAFT) {
             throw new EventCannotChangeCapacityException();
         }
         validateExpectedCount(expectedParticipantCount, eventParticipantRepository.countByEventId(eventId));
@@ -485,13 +494,40 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
     }
 
     @Override
-    public void markSelectionCompleted(long eventId, long userId) {
-        requireParticipant(eventId, userId);
-        var participant = eventParticipantRepository
+    @Transactional(readOnly = true)
+    public boolean isSelectionCompleted(long eventId, long userId) {
+        return eventParticipantRepository
                 .findByEventIdAndUserId(eventId, userId)
+                .map(participant -> participant.getSelectionCompletedAt() != null)
+                .orElse(false);
+    }
+
+    @Override
+    public boolean isSelectionCompletedForUpdate(long eventId, long userId) {
+        return eventParticipantRepository
+                .findByEventIdAndUserIdForUpdate(eventId, userId)
+                .map(participant -> participant.getSelectionCompletedAt() != null)
+                .orElse(false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isCoveredByReserve(long eventId, long userId) {
+        return eventParticipantRepository
+                .findByEventIdAndUserId(eventId, userId)
+                .map(EventParticipantEntity::isCoveredByReserve)
+                .orElse(false);
+    }
+
+    @Override
+    public void markSelectionCompleted(long eventId, long userId) {
+        var participant = eventParticipantRepository
+                .findByEventIdAndUserIdForUpdate(eventId, userId)
                 .orElseThrow(EventNotParticipantException::new);
-        participant.setSelectionCompletedAt(Instant.now());
-        eventParticipantRepository.save(participant);
+        if (participant.getSelectionCompletedAt() == null) {
+            participant.setSelectionCompletedAt(Instant.now());
+            eventParticipantRepository.save(participant);
+        }
     }
 
     @Override
@@ -555,12 +591,17 @@ public class EventServiceImpl implements EventService, EventAccessPort, GroupDel
     }
 
     private void addParticipant(long eventId, long userId) {
+        addParticipant(eventId, userId, false);
+    }
+
+    private void addParticipant(long eventId, long userId, boolean coveredByReserve) {
         if (eventParticipantRepository.existsByEventIdAndUserId(eventId, userId)) {
             return;
         }
         var participant = new EventParticipantEntity();
         participant.setEventId(eventId);
         participant.setUserId(userId);
+        participant.setCoveredByReserve(coveredByReserve);
         eventParticipantRepository.save(participant);
     }
 

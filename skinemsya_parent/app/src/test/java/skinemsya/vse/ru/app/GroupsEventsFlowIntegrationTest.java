@@ -386,7 +386,7 @@ class GroupsEventsFlowIntegrationTest {
     }
 
     @Test
-    void shouldRevertLaunchedEventEditPositionAndLaunchAgain() throws Exception {
+    void shouldRejectRevertAndKeepDebtFixedAfterParticipantCompletion() throws Exception {
         var ownerToken = authenticate(mockMvc, 200_015L, "RevertOwner");
         var ownerId = fetchUserId(mockMvc, ownerToken);
         var memberToken = authenticate(mockMvc, 200_016L, "RevertMember", "revertmember");
@@ -463,25 +463,18 @@ class GroupsEventsFlowIntegrationTest {
 
         mockMvc.perform(post("/api/v1/events/" + eventId + "/revert-to-draft")
                         .header("Authorization", "Bearer " + ownerToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("DRAFT"));
+                .andExpect(status().isUnprocessableEntity());
 
+        mockMvc.perform(get("/api/v1/events/" + eventId).header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CALCULATED"));
         mockMvc.perform(get("/api/v1/events/" + eventId + "/positions")
                         .header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].mySelectedQuantity").value(0));
-
-        mockMvc.perform(put("/api/v1/positions/" + positionId)
-                        .header("Authorization", "Bearer " + ownerToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Tea\",\"quantity\":2,\"totalPriceKopecks\":45000}"))
+                .andExpect(jsonPath("$[0].mySelectedQuantity").value(1));
+        mockMvc.perform(get("/api/v1/events/" + eventId + "/debts").header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.name").value("Tea"));
-
-        mockMvc.perform(post("/api/v1/events/" + eventId + "/send-to-distribution")
-                        .header("Authorization", "Bearer " + ownerToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("DISTRIBUTION"));
+                .andExpect(jsonPath("$[0].amountKopecks").value(30000));
     }
 
     @Test

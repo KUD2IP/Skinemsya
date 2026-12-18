@@ -11,4 +11,6 @@ public interface DistributionReadinessPort {
     long sumTotalKopecks(long eventId);
 
     List<Long> settlementCreditorIds(long eventId, long eventPayerId, boolean composite);
+
+    boolean hasUnclaimedSelectableUnits(long eventId);
 }

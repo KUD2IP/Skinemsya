@@ -26,5 +26,8 @@
     <include file="db/changelog/changes/20261127-001-composite-receipts.xml"/>
     <include file="db/changelog/changes/20261205-001-position-lines-merged.xml"/>
     <include file="db/changelog/changes/20261205-002-receipt-sum-warning-dismissed.xml"/>
+    <include file="db/changelog/changes/20261218-001-manual-position-payers.xml"/>
+    <include file="db/changelog/changes/20261218-002-immutable-direct-debts.xml"/>
+    <include file="db/changelog/changes/20261218-003-position-split-count.xml"/>
 
 </databaseChangeLog>

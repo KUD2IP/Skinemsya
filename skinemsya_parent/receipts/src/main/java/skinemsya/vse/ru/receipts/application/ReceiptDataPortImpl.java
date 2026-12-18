@@ -43,7 +43,10 @@ public class ReceiptDataPortImpl implements ReceiptDataPort {
                         position.getTotalPriceKopecks(),
                         position.isShared(),
                         position.getQuantity(),
-                        position.getReceiptId() == null ? null : paidByReceipt.get(position.getReceiptId())))
+                        position.getReceiptId() == null
+                                ? position.getPaidByUserId()
+                                : paidByReceipt.get(position.getReceiptId()),
+                        position.getSplitCount()))
                 .toList();
     }
 

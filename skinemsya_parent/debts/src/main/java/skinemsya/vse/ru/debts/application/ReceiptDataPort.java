@@ -11,7 +11,17 @@ public interface ReceiptDataPort {
 
     List<SharedTargetData> getSharedTargets(long eventId);
 
-    record PositionData(long id, long totalPriceKopecks, boolean shared, BigDecimal quantity, Long paidByUserId) {}
+    record PositionData(
+            long id,
+            long totalPriceKopecks,
+            boolean shared,
+            BigDecimal quantity,
+            Long paidByUserId,
+            Integer splitCount) {
+        public PositionData(long id, long totalPriceKopecks, boolean shared, BigDecimal quantity, Long paidByUserId) {
+            this(id, totalPriceKopecks, shared, quantity, paidByUserId, null);
+        }
+    }
 
     record SelectionData(long positionId, long userId, BigDecimal selectedQuantity) {}
 

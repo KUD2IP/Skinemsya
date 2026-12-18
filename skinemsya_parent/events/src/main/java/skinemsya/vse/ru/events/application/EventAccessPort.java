@@ -28,6 +28,12 @@ public interface EventAccessPort {
 
     List<Long> getParticipantUserIds(long eventId);
 
+    boolean isSelectionCompleted(long eventId, long userId);
+
+    boolean isSelectionCompletedForUpdate(long eventId, long userId);
+
+    boolean isCoveredByReserve(long eventId, long userId);
+
     void markCalculated(long eventId);
 
     Event closeByPayer(long eventId, long payerId);

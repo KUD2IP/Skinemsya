@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -152,19 +151,44 @@ class EventServiceTest {
     }
 
     @Test
-    void shouldJoinCalculatedEventWhenAnotherParticipantAlreadyPaid() {
-        var existing = eventEntity(100L, EventStatus.CALCULATED);
-        var domain = domainEvent(100L, EventStatus.CALCULATED);
+    void shouldCoverLateParticipantByReserveAfterPayerCompleted() {
+        var existing = eventEntity(100L, EventStatus.DISTRIBUTION);
+        var domain = domainEvent(100L, EventStatus.DISTRIBUTION);
+        var payer = participant(100L, PAYER_ID, Instant.parse("2026-01-01T00:00:00Z"));
         when(eventRepository.findById(100L)).thenReturn(Optional.of(existing));
         when(eventParticipantRepository.existsByEventIdAndUserId(100L, OTHER_MEMBER_ID))
                 .thenReturn(false);
         when(eventParticipantRepository.countByEventId(100L)).thenReturn(3L);
+        when(eventParticipantRepository.findByEventIdAndUserIdForUpdate(100L, PAYER_ID))
+                .thenReturn(Optional.of(payer));
         when(eventMapper.toDomain(existing)).thenReturn(domain);
-        lenient().when(eventDebtLockPort.hasLockedDebts(100L)).thenReturn(true);
 
         var result = eventService.join(100L, OTHER_MEMBER_ID);
 
         assertThat(result).isEqualTo(domain);
+        var captor = org.mockito.ArgumentCaptor.forClass(EventParticipantEntity.class);
+        verify(eventParticipantRepository).save(captor.capture());
+        assertThat(captor.getValue().isCoveredByReserve()).isTrue();
+    }
+
+    @Test
+    void shouldReopenDistributionWhenLateParticipantJoinsWithUnclaimedUnits() {
+        var existing = eventEntity(100L, EventStatus.CALCULATED);
+        var domain = domainEvent(100L, EventStatus.DISTRIBUTION);
+        when(eventRepository.findById(100L)).thenReturn(Optional.of(existing));
+        when(eventParticipantRepository.existsByEventIdAndUserId(100L, OTHER_MEMBER_ID))
+                .thenReturn(false);
+        when(eventParticipantRepository.countByEventId(100L)).thenReturn(2L);
+        when(eventParticipantRepository.findByEventIdAndUserIdForUpdate(100L, PAYER_ID))
+                .thenReturn(Optional.of(participant(100L, PAYER_ID, Instant.parse("2026-01-01T00:00:00Z"))));
+        when(distributionReadinessPort.hasUnclaimedSelectableUnits(100L)).thenReturn(true);
+        when(eventRepository.save(existing)).thenReturn(existing);
+        when(eventMapper.toDomain(existing)).thenReturn(domain);
+
+        var result = eventService.join(100L, OTHER_MEMBER_ID);
+
+        assertThat(result.status()).isEqualTo(EventStatus.DISTRIBUTION);
+        assertThat(existing.getStatus()).isEqualTo(EventStatus.DISTRIBUTION);
         verify(eventParticipantRepository).save(any(EventParticipantEntity.class));
     }
 
@@ -336,14 +360,14 @@ class EventServiceTest {
                 .isInstanceOf(EventRevertAccessRequiredException.class)
                 .extracting(ex -> ((EventRevertAccessRequiredException) ex).errorCode())
                 .isEqualTo(ErrorCode.AUTHORIZATION_ERROR);
-        verify(eventDebtLockPort, never()).hasLockedDebts(100L);
+        verify(eventDebtLockPort, never()).hasAnyDebts(100L);
     }
 
     @Test
-    void shouldRejectRevertWhenDebtsAreLocked() {
+    void shouldRejectRevertWhenAnyDebtsExist() {
         var existing = eventEntity(100L, EventStatus.DISTRIBUTION);
         when(eventRepository.findById(100L)).thenReturn(Optional.of(existing));
-        when(eventDebtLockPort.hasLockedDebts(100L)).thenReturn(true);
+        when(eventDebtLockPort.hasAnyDebts(100L)).thenReturn(true);
 
         assertThatThrownBy(() -> eventService.revertToDraft(100L, PAYER_ID))
                 .isInstanceOf(EventCannotRevertToDraftException.class);
@@ -375,36 +399,33 @@ class EventServiceTest {
     }
 
     @Test
-    void shouldLeaveWhenOtherParticipantsAlreadyMarkedTransfers() {
-        var existing = eventEntity(100L, EventStatus.CALCULATED);
-        var domain = domainEvent(100L, EventStatus.CALCULATED);
+    void shouldLeaveBeforeAnyDebtsAreCreated() {
+        var existing = eventEntity(100L, EventStatus.DISTRIBUTION);
+        var domain = domainEvent(100L, EventStatus.DISTRIBUTION);
         when(eventRepository.findById(100L)).thenReturn(Optional.of(existing));
         when(eventParticipantRepository.existsByEventIdAndUserId(100L, OTHER_MEMBER_ID))
                 .thenReturn(true);
-        when(eventDebtCleanupPort.userHasUnconfirmedTransfer(OTHER_MEMBER_ID, List.of(100L)))
-                .thenReturn(false);
         when(eventMapper.toDomain(existing)).thenReturn(domain);
 
         var result = eventService.leave(100L, OTHER_MEMBER_ID);
 
         assertThat(result).isEqualTo(domain);
-        verify(eventDebtLockPort, never()).hasLockedDebts(100L);
+        verify(eventDebtLockPort).hasAnyDebts(100L);
         verify(eventDebtCleanupPort).deleteUnpaidDebt(100L, OTHER_MEMBER_ID);
         verify(eventParticipantRepository).deleteByEventIdAndUserId(100L, OTHER_MEMBER_ID);
     }
 
     @Test
-    void shouldRejectLeaveWhenOwnTransferIsUnconfirmed() {
+    void shouldRejectLeaveWhenAnyDebtsExist() {
         var existing = eventEntity(100L, EventStatus.CALCULATED);
         when(eventRepository.findById(100L)).thenReturn(Optional.of(existing));
         when(eventParticipantRepository.existsByEventIdAndUserId(100L, OTHER_MEMBER_ID))
                 .thenReturn(true);
-        when(eventDebtCleanupPort.userHasUnconfirmedTransfer(OTHER_MEMBER_ID, List.of(100L)))
-                .thenReturn(true);
+        when(eventDebtLockPort.hasAnyDebts(100L)).thenReturn(true);
 
         assertThatThrownBy(() -> eventService.leave(100L, OTHER_MEMBER_ID))
                 .isInstanceOf(EventCannotLeaveException.class)
-                .hasMessage("Нельзя выйти: вы уже отметили перевод, а плательщик его ещё не подтвердил");
+                .hasMessage("Нельзя выйти после начала расчётов");
         verify(eventParticipantRepository, never()).deleteByEventIdAndUserId(100L, OTHER_MEMBER_ID);
     }
 

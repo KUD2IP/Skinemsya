@@ -11,4 +11,9 @@ public class NoOpEventDebtLockPort implements EventDebtLockPort {
     public boolean hasLockedDebts(long eventId) {
         return false;
     }
+
+    @Override
+    public boolean hasAnyDebts(long eventId) {
+        return false;
+    }
 }

@@ -11,8 +11,10 @@ public record Position(
         BigDecimal quantity,
         long totalPriceKopecks,
         boolean shared,
+        Integer splitCount,
         boolean tips,
         boolean lowConfidence,
         boolean linesMerged,
         PositionSource source,
+        Long paidByUserId,
         Instant createdAt) {}

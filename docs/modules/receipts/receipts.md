@@ -17,7 +17,7 @@
 ## Domain Objects
 
 - `Receipt` — чек с `id`, `eventId`, `fileId`, `status`, `mlResponse`.
-- `Position` — позиция расхода: `name`, `quantity`, `totalPrice`, `isShared`, `source` (`MANUAL` | `RECEIPT`).
+- `Position` — позиция расхода: `name`, `quantity`, `totalPrice`, `isShared`, `source` (`MANUAL` | `RECEIPT`), `paidByUserId` для ручной позиции в составном сборе.
 - `PositionSelection` — выбор позиции участником.
 - `ReceiptStatus` — enum: `UPLOADED`, `PROCESSING`, `PROCESSED`, `FAILED`.
 
@@ -41,7 +41,7 @@
 ## Database Objects
 
 - `receipts` — id, event_id (FK), file_id (FK), status, ml_raw_json, created_at.
-- `positions` — id, event_id (FK), receipt_id (FK nullable), name, quantity, total_price_kopecks, is_shared, source, created_at.
+- `positions` — id, event_id (FK), receipt_id (FK nullable), name, quantity, total_price_kopecks, is_shared, source, paid_by_user_id (FK nullable), created_at.
 - `position_selections` — id, position_id (FK), user_id (FK). Unique (position_id, user_id).
 - `shared_position_targets` — position_id (FK), user_id (FK) — для общих позиций на выбранную группу.
 
@@ -53,7 +53,8 @@
 - `PositionService.update(positionId, positionData)` → `Position`
 - `PositionService.select(positionId, userId)` → `PositionSelection`
 - `PositionService.sendToDistribution(eventId)` → void
-- REST: `POST /api/v1/events/{eventId}/positions`, `GET /api/v1/events/{eventId}/positions` (`mySelectedQuantity`, `selectedBy`), `POST /api/v1/events/{eventId}/receipts`, `POST /api/v1/events/{eventId}/reopen-selection`
+- REST: `POST /api/v1/events/{eventId}/positions`, `GET /api/v1/events/{eventId}/positions` (`mySelectedQuantity`, `selectedBy`), `POST /api/v1/events/{eventId}/receipts`, `PUT /api/v1/events/{eventId}/selections`, `POST /api/v1/events/{eventId}/complete-selection`
+- `POST /api/v1/events/{eventId}/reopen-selection` оставлен для совместимости API, но всегда возвращает конфликт: подтверждённый выбор и сумма неизменны.
 
 ## Position Model
 

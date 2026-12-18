@@ -22,6 +22,9 @@ public class EventParticipantEntity {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    @Column(name = "covered_by_reserve", nullable = false)
+    private boolean coveredByReserve;
+
     @Column(name = "selection_completed_at")
     private Instant selectionCompletedAt;
 
@@ -47,6 +50,14 @@ public class EventParticipantEntity {
 
     public void setUserId(Long userId) {
         this.userId = userId;
+    }
+
+    public boolean isCoveredByReserve() {
+        return coveredByReserve;
+    }
+
+    public void setCoveredByReserve(boolean coveredByReserve) {
+        this.coveredByReserve = coveredByReserve;
     }
 
     public Instant getSelectionCompletedAt() {

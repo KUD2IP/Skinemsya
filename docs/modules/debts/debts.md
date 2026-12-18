@@ -2,114 +2,92 @@
 
 ## Purpose
 
-Модуль `debts` рассчитывает долги между участниками мероприятия и управляет статусами задолженности.
+Модуль `debts` создаёт окончательные прямые долги между участниками мероприятия и управляет статусами задолженности.
 
 ## Responsibilities
 
-- Расчет долгов после завершения выбора позиций.
+- Расчёт долгов сразу после подтверждения собственного выбора участником.
+- Неизменяемость созданной суммы независимо от действий остальных участников.
 - Детерминированное округление сумм.
 - Управление статусами долга: `не оплачено`, `ожидает подтверждения`, `оплачено`.
-- Закрытие долга после подтверждения плательщика (через `payments`).
+- Закрытие долга после подтверждения плательщика через `payments`.
 - Предоставление статистики «кто кому должен».
 
 ## Domain Objects
 
-- `Debt` — долг: `id`, `eventId`, `debtorId`, `creditorId` (плательщик), `amount`, `status`.
+- `Debt` — долг: `id`, `eventId`, `debtorId`, `creditorId`, `amountKopecks`, `status`.
 - `DebtStatus` — enum: `UNPAID`, `PENDING_CONFIRMATION`, `PAID`.
 - `DebtSummary` — агрегированная статистика для главного экрана.
 
 ## Dependencies
 
-- `events` — мероприятие, плательщик, статус.
-- `receipts` — выбранные позиции и доли.
-- `users` — участники.
-- `common` — Money, ошибки.
+- `events` — участники, статус, ожидаемое число мест, основной плательщик и признак покрытия резервом.
+- `receipts` — позиции, фактические плательщики, выборы и цели общих позиций.
+- `common` — события и ошибки.
 
 ## Events
 
-- `DebtsCalculated` — долги рассчитаны для мероприятия.
+- `DebtsCalculated` — все участники завершили выбор, сбор переведён в `CALCULATED`.
 - `DebtClosed` — долг закрыт после подтверждения плательщика.
 
 ## Database Objects
 
 - `debts` — id, event_id (FK), debtor_id (FK users), creditor_id (FK users), amount_kopecks, status, created_at, updated_at.
-- Index: (event_id), (debtor_id), (creditor_id), (status).
+- Уникальность `(event_id, debtor_id, creditor_id)` обеспечивает один агрегированный долг для пары участников.
+- Индексы: `(event_id)`, `(debtor_id)`, `(creditor_id)`, `(status)`.
 
 ## Public Contracts
 
-- `DebtService.calculate(eventId)` → `List<Debt>`
-- `DebtService.findByEvent(eventId)` → `List<Debt>`
-- `DebtService.findByUser(userId)` → `List<Debt>`
-- `DebtService.getSummary(userId)` → `DebtSummary`
-- `DebtService.close(debtId)` → `Debt` (вызывается из `payments`)
-- REST: `GET /api/v1/events/{eventId}/debts`, `GET /api/v1/debts/summary`
+- `DebtService.upsertDebtForParticipant(eventId, userId)` — однократно создать долги участника.
+- `DebtService.calculate(eventId)` — зафиксировать общий статус расчёта, не пересчитывая существующие долги.
+- `DebtService.findByEvent(eventId)` → `List<Debt>`.
+- `DebtService.getSummary(userId)` → `DebtSummary`.
+- `DebtService.close(debtId)` → `Debt` (вызывается из `payments`).
+- REST: `GET /api/v1/events/{eventId}/debts`, `GET /api/v1/debts/summary`.
 
 ## Calculation Model
 
-MVP calculation works with final positions and selections:
-
-1. `events` provides event participants and payer.
-2. `receipts` provides positions and selected users per position.
-3. For each position, determine target users:
-   - if position is selected by users, split between selected users;
-   - if position is marked shared for all, split between all event participants;
-   - if position is shared for selected group, split between listed target users.
-4. For each user share, if user is not payer, add amount to debt from user → payer.
-5. Aggregate all shares by `(debtorId, creditorId)`.
-6. Persist one `Debt` per debtor/creditor/event with amount > 0.
-
-The module does not know if a position came from manual input or receipt after `receipts` has accepted it. Source may remain for audit/UI, not for calculation differences.
+1. При `complete-selection` участник блокируется для дальнейшего редактирования, после чего модуль создаёт его долги.
+2. Кредитор обычной или общей позиции — основной плательщик события. В составном сборе кредитор ручной позиции — её `paidByUserId`, а позиции чека — плательщик чека.
+3. Обычная позиция даёт долю `floor(totalPriceKopecks × selectedQuantity / totalQuantity)`. Она зависит только от собственного выбора участника.
+4. Общая позиция для всех делится на зафиксированный `expectedParticipantCount`.
+5. При подтверждении организатора его доля общей позиции умножается на `1 + число свободных мест`. Это резерв за людей, которые ещё не вошли.
+6. Участник, вошедший до подтверждения организатора, платит фактическому плательщику. Вошедший после него имеет `coveredByReserve=true` и возвращает общую долю организатору.
+7. Общая позиция с явными targets делится только между ними; резерв к ней не применяется.
+8. Доли одного должника суммируются по каждому кредитору. Долг самому себе не создаётся. Перекрёстный взаимозачёт не выполняется, встречные переводы допустимы.
+9. Повторное подтверждение идемпотентно. Финальный `calculate` не удаляет и не изменяет уже созданные строки.
 
 ## Rounding Rules
 
-Money is calculated in kopecks. When splitting an amount that is not divisible by participant count:
+Все суммы хранятся в копейках. Доля каждой позиции округляется вниз до целой копейки. Остаток округления остаётся фактическому плательщику позиции и не перераспределяется позже между участниками.
 
-1. Calculate `baseShare = amount / count`.
-2. Calculate `remainder = amount % count`.
-3. Sort target users by stable key (`userId` ascending).
-4. Give +1 kopeck to the first `remainder` users.
-
-This rule ensures repeatable results in tests and production.
-
-Example:
-
-| Amount | Users | Shares |
-| --- | --- | --- |
-| 100 kopecks | 3 | 34, 33, 33 |
-| 101 kopecks | 2 | 51, 50 |
-| 999 kopecks | 4 | 250, 250, 250, 249 |
+Пример: позиция за 100 копеек на троих даёт три доли по 33 копейки; одна копейка остаётся плательщику.
 
 ## State Transitions
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Unpaid: calculated
-  Unpaid --> PendingConfirmation: payments confirms debtor action
-  PendingConfirmation --> Paid: payments confirms payer action
+  [*] --> Unpaid: выбор участника подтверждён
+  Unpaid --> PendingConfirmation: payments подтверждает действие должника
+  PendingConfirmation --> Paid: payments подтверждает действие плательщика
 ```
 
-Only `payments` should trigger `PendingConfirmation` and `Paid` transitions via public contract calls. `debts` owns persistence and validation of the transition.
+Только `payments` инициирует переходы `PendingConfirmation` и `Paid` через public contract. Изменение статуса оплаты не меняет сумму долга.
 
-## Error Cases
+## Invariants
 
-| Condition | Error |
-| --- | --- |
-| Event not found | `EVENT_NOT_FOUND` |
-| Event not ready for calculation | `EVENT_NOT_READY_FOR_DEBT_CALCULATION` |
-| No positions | `NO_POSITIONS_FOR_CALCULATION` |
-| Position has no selected/shared targets | `POSITION_HAS_NO_TARGETS` |
-| Payer not event participant | `PAYER_NOT_EVENT_PARTICIPANT` |
-| Debt already paid and recalculation requested | `DEBT_RECALCULATION_BLOCKED` |
+- Созданная сумма никогда не меняется из-за выбора других людей или позднего вступления.
+- Участник может оплатить сразу после собственного подтверждения, не дожидаясь остальных.
+- После подтверждения выбор нельзя изменить или переоткрыть.
+- После появления любого долга нельзя вернуть сбор в черновик, выйти или удалить участника.
+- Ожидаемое число участников изменяется только в `DRAFT`.
 
 ## AI Implementation Notes
 
-Do not implement debt calculation in `receipts`, `events` or `payments`. Those modules provide input or consume results. If an endpoint calculates debts, it still calls `DebtService.calculate(eventId)`.
-
-Do not use floating point. Use `long` kopecks or `BigDecimal` only at boundaries before normalization.
+Не переносить расчёт долгов в `receipts`, `events` или `payments`. Не добавлять netting или пересчёт существующих строк: это нарушает гарантию неизменной суммы. Денежные вычисления выполняются в `long` копейках; `BigDecimal` допустим только для точной доли количества до округления.
 
 ## Future Extensions
 
-- Перерасчет при изменении позиций.
-- Частичные долги.
-- Несколько кредиторов.
+- Частичные платежи.
 - Экспорт долгов.
+- Отдельный явный сценарий корректирующих операций без изменения исходного долга.

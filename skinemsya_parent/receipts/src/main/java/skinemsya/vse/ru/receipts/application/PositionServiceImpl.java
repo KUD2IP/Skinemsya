@@ -8,8 +8,10 @@ import org.springframework.transaction.annotation.Transactional;
 import skinemsya.vse.ru.events.application.EventAccessPort;
 import skinemsya.vse.ru.events.domain.EventStatus;
 import skinemsya.vse.ru.events.domain.exception.EventNotDraftException;
+import skinemsya.vse.ru.events.domain.exception.EventNotInDistributionException;
 import skinemsya.vse.ru.receipts.domain.Position;
 import skinemsya.vse.ru.receipts.domain.PositionSource;
+import skinemsya.vse.ru.receipts.domain.exception.PositionCannotBeSplitException;
 import skinemsya.vse.ru.receipts.domain.exception.PositionNotFoundException;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionEntity;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
@@ -41,7 +43,8 @@ public class PositionServiceImpl implements PositionService {
     }
 
     @Override
-    public Position addManual(long eventId, long userId, String name, BigDecimal quantity, long totalPriceKopecks) {
+    public Position addManual(
+            long eventId, long userId, String name, BigDecimal quantity, long totalPriceKopecks, Long payerId) {
         requireDraft(eventId);
         eventAccessPort.requireParticipant(eventId, userId);
         validatePositionInput(name, quantity, totalPriceKopecks);
@@ -52,12 +55,18 @@ public class PositionServiceImpl implements PositionService {
         entity.setQuantity(quantity);
         entity.setTotalPriceKopecks(totalPriceKopecks);
         entity.setSource(PositionSource.MANUAL);
+        if (eventAccessPort.isComposite(eventId)) {
+            long resolvedPayer = payerId != null ? payerId : userId;
+            eventAccessPort.requireParticipant(eventId, resolvedPayer);
+            entity.setPaidByUserId(resolvedPayer);
+        }
         entity.setCreatedAt(Instant.now());
         return toDomain(positionRepository.save(entity));
     }
 
     @Override
-    public Position update(long positionId, long userId, String name, BigDecimal quantity, long totalPriceKopecks) {
+    public Position update(
+            long positionId, long userId, String name, BigDecimal quantity, long totalPriceKopecks, Long payerId) {
         var entity = getPosition(positionId);
         requireDraft(entity.getEventId());
         eventAccessPort.requireParticipant(entity.getEventId(), userId);
@@ -66,6 +75,10 @@ public class PositionServiceImpl implements PositionService {
         entity.setName(name.trim());
         entity.setQuantity(quantity);
         entity.setTotalPriceKopecks(totalPriceKopecks);
+        if (entity.getReceiptId() == null && payerId != null && eventAccessPort.isComposite(entity.getEventId())) {
+            eventAccessPort.requireParticipant(entity.getEventId(), payerId);
+            entity.setPaidByUserId(payerId);
+        }
         entity.setLinesMerged(false);
         dismissSumWarning(entity.getReceiptId());
         return toDomain(positionRepository.save(entity));
@@ -98,6 +111,7 @@ public class PositionServiceImpl implements PositionService {
         eventAccessPort.requireParticipant(entity.getEventId(), userId);
 
         entity.setShared(true);
+        entity.setSplitCount(null);
         sharedTargetRepository.deleteByPositionId(positionId);
         if (!forAll && targetUserIds != null) {
             for (long targetUserId : targetUserIds) {
@@ -123,6 +137,41 @@ public class PositionServiceImpl implements PositionService {
     }
 
     @Override
+    public Position split(long positionId, long userId, int shareCount) {
+        var entity = getPosition(positionId);
+        long eventId = entity.getEventId();
+        if (eventAccessPort.getStatus(eventId) != EventStatus.DISTRIBUTION) {
+            throw new EventNotInDistributionException();
+        }
+        eventAccessPort.requireParticipant(eventId, userId);
+        if (eventAccessPort.isSelectionCompleted(eventId, userId)) {
+            throw new PositionCannotBeSplitException("Нельзя разделить блюдо после подтверждения выбора");
+        }
+        if (entity.isShared()) {
+            throw new PositionCannotBeSplitException("Общую позицию нельзя делить на доли");
+        }
+        if (PositionAvailabilityService.toIntUnits(entity.getQuantity()) != 1) {
+            throw new PositionCannotBeSplitException("На доли можно разделить только позицию с количеством 1");
+        }
+        int maxShares = Math.max(eventAccessPort.getExpectedParticipantCount(eventId), 2);
+        if (shareCount < 2 || shareCount > maxShares) {
+            throw new PositionCannotBeSplitException("Число долей должно быть от 2 до " + maxShares);
+        }
+        int claimedShares = 0;
+        for (var selection : selectionRepository.findByPositionId(positionId)) {
+            if (eventAccessPort.isSelectionCompleted(eventId, selection.getUserId())) {
+                throw new PositionCannotBeSplitException("Нельзя менять деление: выбор по этому блюду уже подтверждён");
+            }
+            claimedShares += PositionAvailabilityService.toIntUnits(selection.getSelectedQuantity());
+        }
+        if (shareCount < claimedShares) {
+            throw new PositionCannotBeSplitException("Нельзя уменьшить деление: уже взято " + claimedShares + " долей");
+        }
+        entity.setSplitCount(shareCount);
+        return toDomain(positionRepository.save(entity));
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public long countByEvent(long eventId) {
         return positionRepository.countByEventId(eventId);
@@ -137,10 +186,12 @@ public class PositionServiceImpl implements PositionService {
                 entity.getQuantity(),
                 entity.getTotalPriceKopecks(),
                 entity.isShared(),
+                entity.getSplitCount(),
                 entity.isTips(),
                 entity.isLowConfidence(),
                 entity.isLinesMerged(),
                 entity.getSource(),
+                entity.getPaidByUserId(),
                 entity.getCreatedAt());
     }
 

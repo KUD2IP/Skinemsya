@@ -28,4 +28,9 @@ public class NoOpDistributionReadinessPort implements DistributionReadinessPort 
     public List<Long> settlementCreditorIds(long eventId, long eventPayerId, boolean composite) {
         return List.of(eventPayerId);
     }
+
+    @Override
+    public boolean hasUnclaimedSelectableUnits(long eventId) {
+        return false;
+    }
 }

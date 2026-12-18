@@ -5,7 +5,7 @@ import skinemsya.vse.ru.common.domain.ErrorCode;
 public class EventCannotRevertToDraftException extends EventsDomainException {
 
     public EventCannotRevertToDraftException() {
-        super("Event can be returned to draft only before payments are confirmed");
+        super("Нельзя вернуть сбор в подготовку после фиксации сумм участников");
     }
 
     @Override

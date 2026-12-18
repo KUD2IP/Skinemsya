@@ -27,7 +27,7 @@ public class PositionAvailabilityService {
             return new PositionAvailability(totalUnits, totalUnits, 0);
         }
 
-        int totalUnits = toIntUnits(position.getQuantity());
+        int totalUnits = claimUnits(position);
         int mySelected = selectionRepository
                 .findByPositionIdAndUserId(position.getId(), userId)
                 .map(selection -> toIntUnits(selection.getSelectedQuantity()))
@@ -61,6 +61,13 @@ public class PositionAvailabilityService {
         if (requested > maxAllowed) {
             throw new skinemsya.vse.ru.receipts.domain.exception.SelectionExceedsAvailableQuantityException();
         }
+    }
+
+    static int claimUnits(PositionEntity position) {
+        if (position.getSplitCount() != null && position.getSplitCount() > 1) {
+            return position.getSplitCount();
+        }
+        return toIntUnits(position.getQuantity());
     }
 
     static int toIntUnits(BigDecimal quantity) {

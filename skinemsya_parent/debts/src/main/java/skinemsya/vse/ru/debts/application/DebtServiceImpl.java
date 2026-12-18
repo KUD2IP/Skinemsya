@@ -1,20 +1,16 @@
 package skinemsya.vse.ru.debts.application;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import skinemsya.vse.ru.common.event.DebtsCalculated;
 import skinemsya.vse.ru.debts.domain.Debt;
-import skinemsya.vse.ru.debts.domain.DebtNetting;
 import skinemsya.vse.ru.debts.domain.DebtStatus;
 import skinemsya.vse.ru.debts.domain.DebtSummary;
 import skinemsya.vse.ru.debts.domain.exception.DebtNotFoundException;
@@ -27,9 +23,6 @@ import skinemsya.vse.ru.events.domain.exception.EventNotInDistributionException;
 @Service
 @Transactional
 public class DebtServiceImpl implements DebtService {
-
-    private static final List<DebtStatus> NON_UNPAID_STATUSES =
-            List.of(DebtStatus.PENDING_CONFIRMATION, DebtStatus.PAID);
 
     private final DebtRepository debtRepository;
     private final ReceiptDataPort receiptDataPort;
@@ -50,59 +43,32 @@ public class DebtServiceImpl implements DebtService {
     @Override
     public List<Debt> calculate(long eventId) {
         requireDistribution(eventId);
-        List<DebtNetting.Transfer> transfers = netTransfers(eventId);
-        boolean hasNonUnpaidDebts = debtRepository.existsByEventIdAndStatusIn(eventId, NON_UNPAID_STATUSES);
-
-        if (hasNonUnpaidDebts) {
-            debtRepository.deleteByEventIdAndStatus(eventId, DebtStatus.UNPAID);
-        } else {
-            debtRepository.deleteByEventId(eventId);
+        for (long userId : eventAccessPort.getSelectionCompletedParticipantUserIds(eventId)) {
+            upsertDebtForParticipant(eventId, userId);
         }
-
-        var now = Instant.now();
-        List<Debt> result = new ArrayList<>();
-
-        for (var transfer : transfers) {
-            if (hasNonUnpaidDebts && isPairLocked(eventId, transfer.debtorId(), transfer.creditorId())) {
-                continue;
-            }
-            result.add(toDomain(debtRepository.save(newUnpaidDebt(eventId, transfer, now))));
-        }
-
         eventAccessPort.markCalculated(eventId);
         eventPublisher.publishEvent(new DebtsCalculated(eventId));
-        return result;
+        return findByEvent(eventId);
     }
 
     @Override
     public void upsertDebtForParticipant(long eventId, long userId) {
         requireDistribution(eventId);
-        var wanted = new HashMap<Long, Long>();
-        for (var transfer : netTransfers(eventId)) {
-            if (transfer.debtorId() == userId && transfer.amountKopecks() > 0) {
-                wanted.put(transfer.creditorId(), transfer.amountKopecks());
-            }
+        if (!debtRepository.findByEventIdAndDebtorId(eventId, userId).isEmpty()) {
+            return;
         }
 
         var now = Instant.now();
-        for (var entity : debtRepository.findByEventIdAndDebtorId(eventId, userId)) {
-            if (entity.getStatus() != DebtStatus.UNPAID) {
-                wanted.remove(entity.getCreditorId());
-                continue;
-            }
-            Long amount = wanted.remove(entity.getCreditorId());
-            if (amount == null) {
-                debtRepository.delete(entity);
-                continue;
-            }
-            entity.setAmountKopecks(amount);
+        for (var entry : directTransfersForParticipant(eventId, userId).entrySet()) {
+            var entity = new DebtEntity();
+            entity.setEventId(eventId);
+            entity.setDebtorId(userId);
+            entity.setCreditorId(entry.getKey());
+            entity.setAmountKopecks(entry.getValue());
+            entity.setStatus(DebtStatus.UNPAID);
+            entity.setCreatedAt(now);
             entity.setUpdatedAt(now);
             debtRepository.save(entity);
-        }
-
-        for (var entry : wanted.entrySet()) {
-            var transfer = new DebtNetting.Transfer(userId, entry.getKey(), entry.getValue());
-            debtRepository.save(newUnpaidDebt(eventId, transfer, now));
         }
     }
 
@@ -173,174 +139,92 @@ public class DebtServiceImpl implements DebtService {
         return !debtRepository.existsByEventIdAndStatusNot(eventId, DebtStatus.PAID);
     }
 
-    private List<DebtNetting.Transfer> netTransfers(long eventId) {
-        long eventPayerId = eventAccessPort.getPayerId(eventId);
+    private Map<Long, Long> directTransfersForParticipant(long eventId, long userId) {
+        long reservePayerId = eventAccessPort.getPayerId(eventId);
         boolean composite = eventAccessPort.isComposite(eventId);
-        List<Long> participants = eventAccessPort.getParticipantUserIds(eventId);
+        boolean coveredByReserve = eventAccessPort.isCoveredByReserve(eventId, userId);
         int expectedCount = eventAccessPort.getExpectedParticipantCount(eventId);
+        int unjoinedCount = Math.max(0, expectedCount - (int) eventAccessPort.countParticipants(eventId));
 
-        var positions = receiptDataPort.getPositions(eventId);
-        var selections = receiptDataPort.getSelections(eventId);
+        var selections = receiptDataPort.getSelections(eventId).stream()
+                .filter(selection -> selection.userId() == userId)
+                .toList();
         var sharedTargets = receiptDataPort.getSharedTargets(eventId);
+        Map<Long, Long> transfers = new HashMap<>();
 
-        var selectionsByPosition =
-                selections.stream().collect(Collectors.groupingBy(ReceiptDataPort.SelectionData::positionId));
-        var sharedTargetsByPosition =
-                sharedTargets.stream().collect(Collectors.groupingBy(ReceiptDataPort.SharedTargetData::positionId));
-
-        Map<Long, Map<Long, Long>> gross = new HashMap<>();
-        for (var position : positions) {
-            long creditorId = composite && position.paidByUserId() != null ? position.paidByUserId() : eventPayerId;
-            var shares = sharesForPosition(
-                    position,
-                    participants,
-                    selectionsByPosition.getOrDefault(position.id(), List.of()),
-                    sharedTargetsByPosition.getOrDefault(position.id(), List.of()),
-                    creditorId,
-                    expectedCount);
-            for (var entry : shares.entrySet()) {
-                long userId = entry.getKey();
-                long share = entry.getValue();
-                if (userId == creditorId || share <= 0) {
-                    continue;
+        for (var position : receiptDataPort.getPositions(eventId)) {
+            long creditorId = composite && position.paidByUserId() != null ? position.paidByUserId() : reservePayerId;
+            long share;
+            if (position.shared()) {
+                var targets = sharedTargets.stream()
+                        .filter(target -> target.positionId() == position.id())
+                        .toList();
+                if (!targets.isEmpty()) {
+                    if (targets.stream().noneMatch(target -> target.userId() == userId)) {
+                        continue;
+                    }
+                    share = divideRoundedDown(position.totalPriceKopecks(), targets.size());
+                } else {
+                    share = divideRoundedDown(position.totalPriceKopecks(), expectedCount);
+                    if (coveredByReserve) {
+                        creditorId = reservePayerId;
+                    } else if (userId == reservePayerId) {
+                        share = Math.multiplyExact(share, 1L + unjoinedCount);
+                    }
                 }
-                gross.computeIfAbsent(userId, ignored -> new HashMap<>()).merge(creditorId, share, Long::sum);
+            } else {
+                share = selectedAmount(position, selections);
             }
+            if (share <= 0 || creditorId == userId) {
+                continue;
+            }
+            transfers.merge(creditorId, share, Math::addExact);
         }
-        return DebtNetting.net(gross);
+        return transfers;
     }
 
-    private Map<Long, Long> sharesForPosition(
-            ReceiptDataPort.PositionData position,
-            List<Long> participants,
-            List<ReceiptDataPort.SelectionData> selections,
-            List<ReceiptDataPort.SharedTargetData> targets,
-            long payerId,
-            int expectedCount) {
-        Map<Long, BigDecimal> weights =
-                resolveWeights(position, participants, selections, targets, payerId, expectedCount);
-        if (weights.isEmpty()) {
-            return Map.of();
-        }
-        long amount = amountToSplit(position, selections);
-        if (amount <= 0) {
-            return Map.of();
-        }
-        return splitKopecks(amount, weights);
-    }
-
-    private static long amountToSplit(
+    private static long selectedAmount(
             ReceiptDataPort.PositionData position, List<ReceiptDataPort.SelectionData> selections) {
-        if (position.shared()) {
-            return position.totalPriceKopecks();
+        int totalUnits = position.splitCount() != null && position.splitCount() > 1
+                ? position.splitCount()
+                : toIntUnits(position.quantity());
+        if (totalUnits <= 0) {
+            return 0;
         }
-        int totalUnits = toIntUnits(position.quantity());
-        int selectedUnits = 0;
-        for (var selection : selections) {
-            selectedUnits += toIntUnits(selection.selectedQuantity());
-        }
-        if (totalUnits <= 0 || selectedUnits <= 0) {
+        int selectedUnits = selections.stream()
+                .filter(selection -> selection.positionId() == position.id())
+                .mapToInt(selection -> toIntUnits(selection.selectedQuantity()))
+                .sum();
+        if (selectedUnits <= 0) {
             return 0;
         }
         if (selectedUnits >= totalUnits) {
             return position.totalPriceKopecks();
         }
-        return position.totalPriceKopecks() * selectedUnits / totalUnits;
+        return BigDecimal.valueOf(position.totalPriceKopecks())
+                .multiply(BigDecimal.valueOf(selectedUnits))
+                .divide(BigDecimal.valueOf(totalUnits), 0, RoundingMode.DOWN)
+                .longValue();
+    }
+
+    private static long divideRoundedDown(long amountKopecks, int divisor) {
+        if (divisor <= 0) {
+            return 0;
+        }
+        return amountKopecks / divisor;
     }
 
     private static int toIntUnits(BigDecimal quantity) {
         if (quantity == null) {
             return 0;
         }
-        return quantity.setScale(0, java.math.RoundingMode.DOWN).intValue();
-    }
-
-    private boolean isPairLocked(long eventId, long debtorId, long creditorId) {
-        return debtRepository
-                .findByEventIdAndDebtorIdAndCreditorId(eventId, debtorId, creditorId)
-                .map(debt -> debt.getStatus() != DebtStatus.UNPAID)
-                .orElse(false);
-    }
-
-    private static DebtEntity newUnpaidDebt(long eventId, DebtNetting.Transfer transfer, Instant now) {
-        var entity = new DebtEntity();
-        entity.setEventId(eventId);
-        entity.setDebtorId(transfer.debtorId());
-        entity.setCreditorId(transfer.creditorId());
-        entity.setAmountKopecks(transfer.amountKopecks());
-        entity.setStatus(DebtStatus.UNPAID);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
-        return entity;
+        return quantity.setScale(0, RoundingMode.DOWN).intValue();
     }
 
     private void requireDistribution(long eventId) {
         if (eventAccessPort.getStatus(eventId) != EventStatus.DISTRIBUTION) {
             throw new EventNotInDistributionException();
         }
-    }
-
-    private static Map<Long, BigDecimal> resolveWeights(
-            ReceiptDataPort.PositionData position,
-            List<Long> participants,
-            List<ReceiptDataPort.SelectionData> selections,
-            List<ReceiptDataPort.SharedTargetData> targets,
-            long payerId,
-            int expectedCount) {
-        Map<Long, BigDecimal> weights = new LinkedHashMap<>();
-        if (position.shared()) {
-            if (targets.isEmpty()) {
-                for (long userId : participants) {
-                    weights.put(userId, BigDecimal.ONE);
-                }
-                int unjoined = Math.max(0, expectedCount - participants.size());
-                if (unjoined > 0) {
-                    weights.merge(payerId, BigDecimal.valueOf(unjoined), BigDecimal::add);
-                }
-            } else {
-                for (var target : targets) {
-                    weights.put(target.userId(), BigDecimal.ONE);
-                }
-            }
-            return weights;
-        }
-        for (var selection : selections) {
-            weights.put(selection.userId(), selection.selectedQuantity());
-        }
-        return weights;
-    }
-
-    static Map<Long, Long> splitKopecks(long amountKopecks, Map<Long, BigDecimal> weights) {
-        List<Long> userIds = weights.keySet().stream().sorted().toList();
-        BigDecimal totalWeight = weights.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (totalWeight.compareTo(BigDecimal.ZERO) <= 0) {
-            return Map.of();
-        }
-
-        Map<Long, Long> shares = new LinkedHashMap<>();
-        long allocated = 0;
-        List<RemainderEntry> remainders = new ArrayList<>();
-
-        for (long userId : userIds) {
-            BigDecimal weight = weights.get(userId);
-            BigDecimal exact = BigDecimal.valueOf(amountKopecks)
-                    .multiply(weight)
-                    .divide(totalWeight, 10, java.math.RoundingMode.DOWN);
-            long floor = exact.longValue();
-            shares.put(userId, floor);
-            allocated += floor;
-            remainders.add(new RemainderEntry(userId, exact.subtract(BigDecimal.valueOf(floor))));
-        }
-
-        long remainder = amountKopecks - allocated;
-        remainders.sort(
-                Comparator.comparing(RemainderEntry::fractional).reversed().thenComparing(RemainderEntry::userId));
-
-        for (int i = 0; i < remainder && i < remainders.size(); i++) {
-            long userId = remainders.get(i).userId();
-            shares.put(userId, shares.get(userId) + 1);
-        }
-        return shares;
     }
 
     private Debt toDomain(DebtEntity entity) {
@@ -354,6 +238,4 @@ public class DebtServiceImpl implements DebtService {
                 entity.getCreatedAt(),
                 entity.getUpdatedAt());
     }
-
-    private record RemainderEntry(long userId, BigDecimal fractional) {}
 }

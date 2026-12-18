@@ -89,6 +89,17 @@ class SelectionServiceImplTest {
     }
 
     @Test
+    void shouldIgnoreRepeatedCompletionWithoutRecalculatingDebt() {
+        when(eventAccessPort.isSelectionCompleted(10L, 2L)).thenReturn(true);
+
+        selectionService.completeSelection(10L, 2L);
+
+        verify(eventAccessPort, never()).markSelectionCompleted(anyLong(), anyLong());
+        verify(debtService, never()).upsertDebtForParticipant(anyLong(), anyLong());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
     void shouldAutoCompleteSoldOutParticipantsAndCalculate() {
         when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.DISTRIBUTION);
         when(eventAccessPort.getIncompleteSelectionParticipantUserIds(10L)).thenReturn(List.of(3L));
@@ -141,6 +152,32 @@ class SelectionServiceImplTest {
     }
 
     @Test
+    void shouldAllowLateParticipantToSelectAfterEventWasCalculated() {
+        when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.CALCULATED, EventStatus.DISTRIBUTION);
+        when(eventAccessPort.isSelectionCompleted(10L, 4L)).thenReturn(false);
+        var pizza = position(1L, false);
+        when(positionRepository.findByEventIdOrderByCreatedAtAsc(10L)).thenReturn(List.of(pizza));
+        when(eventAccessPort.getSelectionCompletedParticipantUserIds(10L)).thenReturn(List.of());
+
+        selectionService.updateSelections(10L, 4L, List.of());
+
+        verify(eventAccessPort, org.mockito.Mockito.atLeastOnce()).requireParticipant(10L, 4L);
+        verify(eventAccessPort).revertCalculatedToDistribution(10L);
+        verify(eventAccessPort, never()).clearSelectionCompleted(10L, 4L);
+    }
+
+    @Test
+    void shouldRejectSelectionUpdateAfterCompletion() {
+        when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.DISTRIBUTION);
+        when(eventAccessPort.isSelectionCompleted(10L, 2L)).thenReturn(true);
+
+        assertThatThrownBy(() -> selectionService.updateSelections(10L, 2L, List.of()))
+                .isInstanceOf(SelectionCannotBeReopenedException.class);
+
+        verify(selectionRepository, never()).deleteByUserIdAndPositionIdIn(anyLong(), any());
+    }
+
+    @Test
     void shouldReplacePreviousSelectionsAndNotCalculateOnUpdate() {
         when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.DISTRIBUTION);
         var coffee = position(1L, false);
@@ -148,6 +185,7 @@ class SelectionServiceImplTest {
         when(positionRepository.findByEventIdOrderByCreatedAtAsc(10L)).thenReturn(List.of(coffee, tea));
         when(positionRepository.findByIdAndEventId(2L, 10L)).thenReturn(Optional.of(tea));
         when(selectionRepository.findByPositionIdAndUserId(2L, 2L)).thenReturn(Optional.empty());
+        when(eventAccessPort.getSelectionCompletedParticipantUserIds(10L)).thenReturn(List.of());
 
         selectionService.updateSelections(10L, 2L, List.of(new SelectionService.SelectionUpdate(2L, BigDecimal.ONE)));
 
@@ -158,10 +196,40 @@ class SelectionServiceImplTest {
     }
 
     @Test
+    void shouldReopenSoldOutParticipantWithoutRecalculatingDebts() {
+        when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.DISTRIBUTION);
+        var pizza = position(1L, false);
+        when(positionRepository.findByEventIdOrderByCreatedAtAsc(10L)).thenReturn(List.of(pizza));
+        when(eventAccessPort.getSelectionCompletedParticipantUserIds(10L)).thenReturn(List.of(3L));
+        when(positionAvailabilityService.availabilityFor(pizza, 3L))
+                .thenReturn(new PositionAvailability(1, 1, 0, false));
+
+        selectionService.updateSelections(10L, 2L, List.of());
+
+        verify(eventAccessPort).clearSelectionCompleted(10L, 3L);
+        verify(debtService, never()).recalculateUnpaidDebts(10L);
+    }
+
+    @Test
+    void shouldNotReopenParticipantsWhenSharedPositionsExist() {
+        when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.DISTRIBUTION);
+        var pizza = position(1L, false);
+        var cake = position(2L, true);
+        when(positionRepository.findByEventIdOrderByCreatedAtAsc(10L)).thenReturn(List.of(pizza, cake));
+
+        selectionService.updateSelections(10L, 2L, List.of());
+
+        verify(eventAccessPort, never()).getSelectionCompletedParticipantUserIds(anyLong());
+        verify(eventAccessPort, never()).clearSelectionCompleted(anyLong(), anyLong());
+        verify(debtService, never()).recalculateUnpaidDebts(10L);
+    }
+
+    @Test
     void shouldClearAllSelectionsWhenUpdateIsEmpty() {
         when(eventAccessPort.getStatus(10L)).thenReturn(EventStatus.DISTRIBUTION);
         when(positionRepository.findByEventIdOrderByCreatedAtAsc(10L))
                 .thenReturn(List.of(position(1L, false), position(2L, false)));
+        when(eventAccessPort.getSelectionCompletedParticipantUserIds(10L)).thenReturn(List.of());
 
         selectionService.updateSelections(10L, 2L, List.of());
 
@@ -183,6 +251,6 @@ class SelectionServiceImplTest {
 
     private static Debt debt(long eventId, long debtorId, DebtStatus status) {
         var now = Instant.now();
-        return new Debt(1L, eventId, debtorId, 1L, 30000L, status, now, now);
+        return new Debt(1L, eventId, debtorId, 1L, 1000L, status, now, now);
     }
 }

@@ -22,9 +22,11 @@ import skinemsya.vse.ru.receipts.api.dto.CreatePositionRequest;
 import skinemsya.vse.ru.receipts.api.dto.MarkSharedRequest;
 import skinemsya.vse.ru.receipts.api.dto.PositionResponse;
 import skinemsya.vse.ru.receipts.api.dto.PositionSelectorResponse;
+import skinemsya.vse.ru.receipts.api.dto.SplitPositionRequest;
 import skinemsya.vse.ru.receipts.api.dto.UpdatePositionRequest;
 import skinemsya.vse.ru.receipts.application.PositionAvailabilityService;
 import skinemsya.vse.ru.receipts.application.PositionService;
+import skinemsya.vse.ru.receipts.application.SelectionService;
 import skinemsya.vse.ru.receipts.infrastructure.persistence.PositionRepository;
 
 @RestController
@@ -33,16 +35,19 @@ public class PositionController {
     private final PositionService positionService;
     private final PositionRepository positionRepository;
     private final PositionAvailabilityService positionAvailabilityService;
+    private final SelectionService selectionService;
     private final EventAccessPort eventAccessPort;
 
     public PositionController(
             PositionService positionService,
             PositionRepository positionRepository,
             PositionAvailabilityService positionAvailabilityService,
+            SelectionService selectionService,
             EventAccessPort eventAccessPort) {
         this.positionService = positionService;
         this.positionRepository = positionRepository;
         this.positionAvailabilityService = positionAvailabilityService;
+        this.selectionService = selectionService;
         this.eventAccessPort = eventAccessPort;
     }
 
@@ -88,7 +93,7 @@ public class PositionController {
             @Valid @RequestBody CreatePositionRequest request) {
         long userId = requireUserId(authenticatedUser);
         return PositionResponse.from(positionService.addManual(
-                eventId, userId, request.name(), request.quantity(), request.totalPriceKopecks()));
+                eventId, userId, request.name(), request.quantity(), request.totalPriceKopecks(), request.payerId()));
     }
 
     @PutMapping("/api/v1/positions/{id}")
@@ -97,8 +102,8 @@ public class PositionController {
             @PathVariable long id,
             @Valid @RequestBody UpdatePositionRequest request) {
         long userId = requireUserId(authenticatedUser);
-        return PositionResponse.from(
-                positionService.update(id, userId, request.name(), request.quantity(), request.totalPriceKopecks()));
+        return PositionResponse.from(positionService.update(
+                id, userId, request.name(), request.quantity(), request.totalPriceKopecks(), request.payerId()));
     }
 
     @DeleteMapping("/api/v1/positions/{id}")
@@ -121,6 +126,26 @@ public class PositionController {
             @AuthenticationPrincipal AuthenticatedUser authenticatedUser, @PathVariable long id) {
         long userId = requireUserId(authenticatedUser);
         return PositionResponse.from(positionService.unmarkShared(id, userId));
+    }
+
+    @PostMapping("/api/v1/positions/{id}/split")
+    public PositionResponse splitPosition(
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser,
+            @PathVariable long id,
+            @Valid @RequestBody SplitPositionRequest request) {
+        long userId = requireUserId(authenticatedUser);
+        var position = positionService.split(id, userId, request.shareCount());
+        selectionService.reopenSoldOutParticipants(position.eventId());
+        var entity = positionRepository.findById(position.id()).orElseThrow();
+        var availability = positionAvailabilityService.availabilityFor(entity, userId);
+        var selectedBy =
+                positionAvailabilityService
+                        .selectorsByPositionId(List.of(position.id()))
+                        .getOrDefault(position.id(), List.of())
+                        .stream()
+                        .map(selector -> new PositionSelectorResponse(selector.userId(), selector.quantity()))
+                        .toList();
+        return PositionResponse.from(position, availability, selectedBy);
     }
 
     private static long requireUserId(AuthenticatedUser authenticatedUser) {

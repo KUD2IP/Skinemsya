@@ -6,4 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 
 public record UpdatePositionRequest(
-        @NotBlank String name, @NotNull @DecimalMin("0.01") BigDecimal quantity, @NotNull long totalPriceKopecks) {}
+        @NotBlank String name,
+        @NotNull @DecimalMin("0.01") BigDecimal quantity,
+        @NotNull long totalPriceKopecks,
+        Long payerId) {}

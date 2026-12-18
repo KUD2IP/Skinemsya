@@ -46,8 +46,12 @@ public class SelectionServiceImpl implements SelectionService {
 
     @Override
     public void updateSelections(long eventId, long userId, List<SelectionUpdate> selections) {
+        resumeOpenSelection(eventId, userId);
         requireDistribution(eventId);
         eventAccessPort.requireParticipant(eventId, userId);
+        if (eventAccessPort.isSelectionCompleted(eventId, userId)) {
+            throw new SelectionCannotBeReopenedException();
+        }
 
         var incoming = selections == null ? List.<SelectionUpdate>of() : selections;
         var incomingIds = incoming.stream().map(SelectionUpdate::positionId).toList();
@@ -81,10 +85,15 @@ public class SelectionServiceImpl implements SelectionService {
             selection.setSelectedQuantity(update.quantity());
             selectionRepository.save(selection);
         }
+        reopenSoldOutParticipants(eventId);
     }
 
     @Override
     public void completeSelection(long eventId, long userId) {
+        if (eventAccessPort.isSelectionCompleted(eventId, userId)) {
+            return;
+        }
+        resumeOpenSelection(eventId, userId);
         requireDistribution(eventId);
         eventAccessPort.markSelectionCompleted(eventId, userId);
         debtService.upsertDebtForParticipant(eventId, userId);
@@ -123,6 +132,52 @@ public class SelectionServiceImpl implements SelectionService {
             eventAccessPort.markSelectionCompleted(eventId, participantId);
             debtService.upsertDebtForParticipant(eventId, participantId);
         }
+    }
+
+    /**
+     * Сбор уходит в CALCULATED, когда закончили те, кто уже вошёл. Опоздавший ещё может взять
+     * свободные позиции: возвращаем DISTRIBUTION и не трогаем уже созданные долги.
+     * Если человека закрыли с нулём, а выбрать ещё есть что — снимаем его подтверждение.
+     */
+    private void resumeOpenSelection(long eventId, long userId) {
+        if (eventAccessPort.getStatus(eventId) != EventStatus.CALCULATED) {
+            return;
+        }
+        eventAccessPort.requireParticipant(eventId, userId);
+        var positions = positionRepository.findByEventIdOrderByCreatedAtAsc(eventId);
+        if (eventAccessPort.isSelectionCompleted(eventId, userId)) {
+            if (hasOwnSelection(positions, userId) || hasNothingToSelect(positions, userId)) {
+                return;
+            }
+            eventAccessPort.clearSelectionCompleted(eventId, userId);
+        }
+        eventAccessPort.revertCalculatedToDistribution(eventId);
+    }
+
+    @Override
+    public void reopenSoldOutParticipants(long eventId) {
+        var positions = positionRepository.findByEventIdOrderByCreatedAtAsc(eventId);
+        if (positions.stream().anyMatch(PositionEntity::isShared)) {
+            return;
+        }
+        for (long participantId : eventAccessPort.getSelectionCompletedParticipantUserIds(eventId)) {
+            if (hasOwnSelection(positions, participantId) || hasNothingToSelect(positions, participantId)) {
+                continue;
+            }
+            eventAccessPort.clearSelectionCompleted(eventId, participantId);
+        }
+    }
+
+    private boolean hasOwnSelection(List<PositionEntity> positions, long userId) {
+        for (var position : positions) {
+            if (position.isShared()) {
+                continue;
+            }
+            if (positionAvailabilityService.availabilityFor(position, userId).mySelectedQuantity() > 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasNothingToSelect(List<PositionEntity> positions, long userId) {

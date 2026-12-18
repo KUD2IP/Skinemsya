@@ -11,5 +11,7 @@ public interface SelectionService {
 
     void reopenSelection(long eventId, long userId);
 
+    void reopenSoldOutParticipants(long eventId);
+
     record SelectionUpdate(long positionId, BigDecimal quantity) {}
 }

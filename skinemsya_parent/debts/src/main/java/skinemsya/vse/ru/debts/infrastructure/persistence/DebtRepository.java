@@ -13,6 +13,8 @@ public interface DebtRepository extends JpaRepository<DebtEntity, Long> {
 
     List<DebtEntity> findByEventId(long eventId);
 
+    boolean existsByEventId(long eventId);
+
     List<DebtEntity> findByDebtorId(long debtorId);
 
     List<DebtEntity> findByCreditorId(long creditorId);
